@@ -194,6 +194,7 @@ export function PatientRegistration({ onSuccess, onBack }: PatientRegistrationPr
       const existingRequests = JSON.parse(localStorage.getItem("doctorRequests") || "[]")
       existingRequests.push(doctorRequest)
       localStorage.setItem("doctorRequests", JSON.stringify(existingRequests))
+      
 
       toast.success("Registration completed successfully!")
       onSuccess(patientRecord)

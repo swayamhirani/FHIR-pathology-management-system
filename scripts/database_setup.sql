@@ -21,6 +21,7 @@ CREATE TABLE fhir.resources (
     UNIQUE(resource_type, resource_id)
 );
 
+
 -- Create indexes for performance
 CREATE INDEX idx_resources_type ON fhir.resources(resource_type);
 CREATE INDEX idx_resources_type_id ON fhir.resources(resource_type, resource_id);
