@@ -1,36 +1,96 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# FHIR-Compliant Pathology Information System
 
-## Getting Started
+An enterprise HL7 FHIR R4 Pathology Information System built with **Next.js, TypeScript, FastAPI, SQLAlchemy (MySQL 8.0+ or PostgreSQL), and `fhir.resources`**, connecting Patients, Clinicians, and Pathology Laboratories in a unified clinical workflow.
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Architecture
+
+- **Frontend (`app/`, `components/`, `lib/`)**: Next.js 15 + TypeScript + Tailwind CSS + Radix UI + Lucide icons + OpenStreetMap lab locator.
+- **Backend (`backend/app/`)**: FastAPI + async SQLAlchemy 2.0 (`aiomysql` for MySQL 8.0+ or `asyncpg` for PostgreSQL) + JWT RBAC + `fhir.resources.R4B`.
+- **Database**: Relational clinical tables with native `JSON`/`JSONB` FHIR R4 resource persistence.
+
+---
+
+## Local Setup & Environment Variables
+
+### 1. Database Setup
+
+#### Option A: MySQL 8.0 (MySQL Workbench)
+Run in **MySQL Workbench**:
+
+```sql
+CREATE DATABASE IF NOT EXISTS fhir_pathology CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'fhir_admin'@'localhost' IDENTIFIED BY 'fhir_secret';
+GRANT ALL PRIVILEGES ON fhir_pathology.* TO 'fhir_admin'@'localhost';
+FLUSH PRIVILEGES;
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Set `DATABASE_URL` in `backend/.env`:
+```env
+DATABASE_URL=mysql+aiomysql://fhir_admin:fhir_secret@localhost:3306/fhir_pathology?charset=utf8mb4
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+#### Option B: PostgreSQL
+```sql
+CREATE USER fhir_admin WITH PASSWORD 'fhir_secret';
+CREATE DATABASE fhir_pathology OWNER fhir_admin;
+\c fhir_pathology
+CREATE SCHEMA IF NOT EXISTS fhir AUTHORIZATION fhir_admin;
+CREATE SCHEMA IF NOT EXISTS audit AUTHORIZATION fhir_admin;
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Set `DATABASE_URL` in `backend/.env`:
+```env
+DATABASE_URL=postgresql+asyncpg://fhir_admin:fhir_secret@localhost:5432/fhir_pathology
+```
 
-## Learn More
+On startup, FastAPI automatically creates all tables (`init_db()`) and seeds initial practitioners (`dr.johnson`, `dr.chen`, `dr.davis` — password `doc123`) and pathology laboratories (`citylab`, `healthlab`, `medtest` — password `lab123`).
 
-To learn more about Next.js, take a look at the following resources:
+### 2. Backend Configuration (`backend/.env`)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Copy `backend/.env.example` to `backend/.env` and fill in your credentials:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```env
+DATABASE_URL=mysql+aiomysql://fhir_admin:fhir_secret@localhost:3306/fhir_pathology?charset=utf8mb4
+JWT_SECRET_KEY=replace-with-a-long-random-secret-key
+ENVIRONMENT=development
+CORS_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]
 
-## Deploy on Vercel
+# Optional SMTP (required for real email notifications & password reset emails)
+SMTP_SERVER=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+EMAIL_FROM=noreply@fhir-pathology.com
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+# Optional Payment Gateways (required for real checkout verification)
+STRIPE_SECRET_KEY=
+STRIPE_PUBLISHABLE_KEY=
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Start the FastAPI backend:
+
+```powershell
+cd backend
+.\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+### 3. Frontend Setup
+
+Optionally set `.env.local` in the project root:
+
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+Start the Next.js server:
+
+```powershell
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` in your browser and verify backend health at `http://localhost:8000/health`.

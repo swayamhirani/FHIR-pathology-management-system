@@ -1,971 +1,1419 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import React, { useState, useEffect, useCallback } from "react";
 import {
+  LayoutDashboard,
+  User,
   Calendar,
   FileText,
+  FolderHeart,
+  ClipboardCheck,
+  Settings,
   LogOut,
-  User,
   Clock,
-  CheckCircle,
+  CheckCircle2,
   Download,
   Eye,
-  MapPin,
-  CreditCard,
+  Plus,
   Pill,
-} from "lucide-react"
-import { toast } from "sonner"
-import { MapIntegration } from "@/components/map-integration"
-import { PaymentModal } from "@/components/payment-modal"
+  Loader2,
+  MapPin,
+  RefreshCw,
+  CreditCard,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { AppShell, NavItem } from "@/components/shared/app-shell";
+import { StatCard } from "@/components/shared/stat-card";
+import { StatusBadge } from "@/components/shared/status-badge";
+import { DataTable, ColumnDef } from "@/components/shared/data-table";
+import {
+  ReportViewerModal,
+  PrintableReportData,
+  downloadStructuredReport,
+} from "@/components/shared/report-viewer-modal";
+import { PatientDetailsView } from "@/components/shared/patient-details-view";
+import { MapIntegration } from "@/components/map-integration";
+import { PaymentModal } from "@/components/payment-modal";
+import { useAuth, AuthUser } from "@/lib/contexts/auth-context";
+import {
+  getPatientRecords,
+  updatePatientProfile,
+  LongitudinalPatientRecords,
+} from "@/lib/api/patients";
+import { getServiceRequests, ServiceRequest } from "@/lib/api/service-requests";
+import {
+  getDiagnosticReports,
+  DiagnosticReport,
+} from "@/lib/api/diagnostic-reports";
+import {
+  getAppointments,
+  createAppointment,
+  updateAppointmentStatus,
+  Appointment,
+} from "@/lib/api/appointments";
+import { getPractitioners, Practitioner } from "@/lib/api/organizations";
+import {
+  getMedicationPrescriptions,
+  MedicationPrescription,
+} from "@/lib/api/prescriptions-and-payments";
+import { apiClient } from "@/lib/api/client";
 
 interface PatientDashboardProps {
-  user: any
-  onLogout: () => void
+  user: AuthUser;
+  onLogout: () => void;
 }
 
 export function PatientDashboard({ user, onLogout }: PatientDashboardProps) {
-  const [prescriptions, setPrescriptions] = useState<any[]>([])
-  const [testResults, setTestResults] = useState<any[]>([])
-  const [followUps, setFollowUps] = useState<any[]>([])
-  const [medicinePrescriptions, setMedicinePrescriptions] = useState<any[]>([])
-  const [showPaymentModal, setShowPaymentModal] = useState(false)
-  const [selectedResult, setSelectedResult] = useState<any>(null)
-  const [paidResults, setPaidResults] = useState<string[]>([])
+  const { updateUser } = useAuth();
+  const [activeTab, setActiveTab] = useState("dashboard");
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [records, setRecords] = useState<LongitudinalPatientRecords | null>(
+    null
+  );
+  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
+  const [reports, setReports] = useState<DiagnosticReport[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [prescriptions, setPrescriptions] = useState<MedicationPrescription[]>(
+    []
+  );
+  const [practitioners, setPractitioners] = useState<Practitioner[]>([]);
+
+  // Appointment request modal
+  const [showBookModal, setShowBookModal] = useState(false);
+  const [bookingLoading, setBookingLoading] = useState(false);
+  const [apptForm, setApptForm] = useState({
+    practitionerId: "",
+    date: "",
+    time: "10:00",
+    appointmentType: "consultation",
+    reason: "",
+    notes: "",
+  });
+
+  // Report viewer & optional gateway payment modal
+  const [viewingReport, setViewingReport] =
+    useState<PrintableReportData | null>(null);
+  const [paymentReport, setPaymentReport] = useState<DiagnosticReport | null>(
+    null
+  );
+
+  // Profile edit state
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    firstName: "",
+    lastName: "",
+    phone: "",
+    gender: "unknown",
+    address: "",
+    city: "",
+    postalCode: "",
+    complaint: "",
+    medicalHistory: "",
+  });
+
+  // Password change state
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  const patientLookupId = user.patientId || user.fhirId;
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [recData, srData, drData, apptData, medData, pracData] =
+        await Promise.all([
+          getPatientRecords(patientLookupId),
+          getServiceRequests({ patientId: patientLookupId }),
+          getDiagnosticReports({ patientId: patientLookupId }),
+          getAppointments({ patientId: patientLookupId }),
+          getMedicationPrescriptions({ patientId: patientLookupId }),
+          getPractitioners(),
+        ]);
+
+      setRecords(recData);
+      setServiceRequests(srData);
+      setReports(drData);
+      setAppointments(apptData);
+      setPrescriptions(medData);
+      setPractitioners(pracData);
+
+      setProfileForm({
+        firstName: recData.patient.firstName || "",
+        lastName: recData.patient.lastName || "",
+        phone: recData.patient.phone || "",
+        gender: recData.patient.gender || "unknown",
+        address: recData.patient.address || "",
+        city: recData.patient.city || "",
+        postalCode: recData.patient.postalCode || "",
+        complaint: recData.patient.complaint || "",
+        medicalHistory: recData.patient.medicalHistory || "",
+      });
+
+      if (pracData.length > 0 && !apptForm.practitionerId) {
+        setApptForm((prev) => ({ ...prev, practitionerId: pracData[0].id }));
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Unable to load your clinical records.";
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [patientLookupId, apptForm.practitionerId]);
 
   useEffect(() => {
-    // Load prescriptions for this patient
-    const allPrescriptions = JSON.parse(localStorage.getItem("prescriptions") || "[]")
-    const patientPrescriptions = allPrescriptions.filter((p: any) => p.patientId === user.id)
-    setPrescriptions(patientPrescriptions)
+    loadData();
+  }, [loadData]);
 
-    // Load test results for this patient
-    const allResults = JSON.parse(localStorage.getItem("testResults") || "[]")
-    const patientResults = allResults.filter((r: any) => r.patientId === user.id)
-    setTestResults(patientResults)
+  const totalRequests = serviceRequests.length;
+  const completedTests = serviceRequests.filter(
+    (r) => r.status === "completed"
+  ).length;
+  const pendingReports = serviceRequests.filter(
+    (r) => r.status !== "completed" && r.status !== "rejected"
+  ).length;
+  const upcomingAppointments = appointments.filter(
+    (a) => a.status !== "cancelled" && a.status !== "fulfilled"
+  );
 
-    // Load follow-ups for this patient
-    const allFollowUps = JSON.parse(localStorage.getItem("followUps") || "[]")
-    const patientFollowUps = allFollowUps.filter((f: any) => f.patientId === user.id)
-    setFollowUps(patientFollowUps)
+  const navItems: NavItem[] = [
+    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "profile", label: "My Profile", icon: User },
+    {
+      id: "appointments",
+      label: "Appointments",
+      icon: Calendar,
+      badge: upcomingAppointments.length,
+    },
+    {
+      id: "service-requests",
+      label: "Service Requests",
+      icon: FileText,
+      badge: pendingReports,
+    },
+    { id: "medical-records", label: "Medical Records", icon: FolderHeart },
+    {
+      id: "diagnostic-reports",
+      label: "Diagnostic Reports",
+      icon: ClipboardCheck,
+      badge: reports.length,
+    },
+    { id: "settings", label: "Settings", icon: Settings },
+    { id: "logout", label: "Logout", icon: LogOut },
+  ];
 
-    // Load medicine prescriptions for this patient
-    const allMedicinePrescriptions = JSON.parse(localStorage.getItem("medicinePrescriptions") || "[]")
-    const patientMedicinePrescriptions = allMedicinePrescriptions.filter((mp: any) => mp.patientId === user.id)
-    setMedicinePrescriptions(patientMedicinePrescriptions)
-
-    // Load paid results
-    const paid = JSON.parse(localStorage.getItem(`paidResults_${user.id}`) || "[]")
-    setPaidResults(paid)
-  }, [user.id])
-
-  const handlePayment = (result: any) => {
-    setSelectedResult(result)
-    setShowPaymentModal(true)
-  }
-
-  const handlePaymentSuccess = (resultId: string) => {
-    const updatedPaidResults = [...paidResults, resultId]
-    setPaidResults(updatedPaidResults)
-    localStorage.setItem(`paidResults_${user.id}`, JSON.stringify(updatedPaidResults))
-    setShowPaymentModal(false)
-    setSelectedResult(null)
-    toast.success("Payment successful! You can now access your test results.")
-  }
-
-  const isResultPaid = (resultId: string) => {
-    return paidResults.includes(resultId)
-  }
-
-  const generateProfessionalPDF = (result: any) => {
-    // Create professional PDF content matching the lab report format
-    const reportDate = new Date(result.date)
-    const pdfContent = `
-═══════════════════════════════════════════════════════════════════════════════════════
-                                    ${result.labName.toUpperCase()}
-                              PATHOLOGY & CLINICAL LABORATORY SERVICES
-                                    NABL ACCREDITED | CAP CERTIFIED
-═══════════════════════════════════════════════════════════════════════════════════════
-
-PATIENT INFORMATION                                           COLLECTION DETAILS
-═══════════════════════════════════════════════════════════════════════════════════════
-Name        : ${user.name}                                   Collected    : ${reportDate.toLocaleDateString()} ${reportDate.toLocaleTimeString()}
-Lab No.     : ${result.id.toUpperCase()}                     Received     : ${reportDate.toLocaleDateString()} ${new Date(reportDate.getTime() + 30 * 60000).toLocaleTimeString()}
-Age         : ${user.age || "Not specified"} Years           Reported     : ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}
-Gender      : ${user.gender || "Not specified"}              
-A/c Status  : P                                              Report Status: Final
-Ref By      : ${result.doctorName || "Self"}
-
-═══════════════════════════════════════════════════════════════════════════════════════
-TEST RESULTS
-═══════════════════════════════════════════════════════════════════════════════════════
-
-Test Name                                    Results                Units        Bio. Ref. Interval
-───────────────────────────────────────────────────────────────────────────────────────
-${result.testName}                          ${result.results.split("\n")[0] || "See Below"}                    ${result.results.includes("Normal") ? "Normal" : "See Below"}
-
-═══════════════════════════════════════════════════════════════════════════════════════
-INTERPRETATION
-═══════════════════════════════════════════════════════════════════════════════════════
-
-RESULT                          REMARKS
-───────────────────────────────────────────────────────────────────────────────────────
-${result.results
-  .split("\n")
-  .map(
-    (line: string, index: number) =>
-      `${line.padEnd(30)} ${index === 0 ? result.interpretation.substring(0, 50) : result.interpretation.substring(50 * index, 50 * (index + 1))}`,
-  )
-  .join("\n")}
-
-═══════════════════════════════════════════════════════════════════════════════════════
-CLINICAL NOTES
-═══════════════════════════════════════════════════════════════════════════════════════
-
-1. Reference ranges are established for the local population and may vary with age, sex, 
-   and physiological conditions.
-
-2. This report should be correlated with clinical findings and other laboratory data.
-
-3. For any queries regarding this report, please contact the laboratory.
-
-4. Test conducted using validated methods and quality-controlled procedures.
-
-5. Results are released only after thorough quality checks and validation.
-
-${
-  result.additionalNotes
-    ? `
-ADDITIONAL NOTES:
-${result.additionalNotes}
-`
-    : ""
-}
-
-═══════════════════════════════════════════════════════════════════════════════════════
-CLINICAL INTERPRETATION
-═══════════════════════════════════════════════════════════════════════════════════════
-
-${result.interpretation}
-
-This report is generated electronically and is valid without signature.
-For any clarifications, please contact your referring physician.
-
-═══════════════════════════════════════════════════════════════════════════════════════
-
-Laboratory Director: Dr. ${result.labName.split(" ")[0]} Pathologist
-Registration No: LAB${result.id.slice(-6).toUpperCase()}
-Date of Issue: ${new Date().toLocaleDateString()}
-
-                                    ████████████████████████████                    Page 1 of 1
-                                    ║${result.id.toUpperCase()}║
-                                    ████████████████████████████
-
-═══════════════════════════════════════════════════════════════════════════════════════
-                    This report has been sent to your registered email: ${user.email}
-═══════════════════════════════════════════════════════════════════════════════════════
-    `
-
-    // Create and download PDF-like text file
-    const blob = new Blob([pdfContent], { type: "text/plain" })
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = `${result.testName.replace(/\s+/g, "_")}_Report_${new Date(result.date).toISOString().split("T")[0]}.txt`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
-
-    toast.success(`${result.testName} professional report downloaded successfully!`)
-  }
-
-  const downloadReport = (result: any) => {
-    if (!isResultPaid(result.id)) {
-      handlePayment(result)
-      return
-    }
-    generateProfessionalPDF(result)
-  }
-
-  const viewDetailedReport = (result: any) => {
-    if (!isResultPaid(result.id)) {
-      handlePayment(result)
-      return
+  const handleBookAppointment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!apptForm.date || !apptForm.time || !apptForm.reason.trim()) {
+      toast.error("Please select a date, time, and reason for the appointment.");
+      return;
     }
 
-    // Show detailed professional report in new window
-    const reportWindow = window.open("", "_blank", "width=900,height=700")
-    if (reportWindow) {
-      const reportDate = new Date(result.date)
-      reportWindow.document.write(`
-        <html>
-          <head>
-            <title>Professional Lab Report - ${result.testName}</title>
-            <style>
-              body { 
-                font-family: 'Courier New', monospace; 
-                margin: 20px; 
-                line-height: 1.4; 
-                background: #f8f9fa;
-              }
-              .report-container {
-                background: white;
-                padding: 30px;
-                border-radius: 10px;
-                box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-                max-width: 800px;
-                margin: 0 auto;
-              }
-              .header { 
-                text-align: center;
-                border-bottom: 3px solid #2563eb; 
-                padding-bottom: 15px; 
-                margin-bottom: 25px; 
-                background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-                color: white;
-                padding: 20px;
-                border-radius: 8px;
-              }
-              .lab-name {
-                font-size: 24px;
-                font-weight: bold;
-                margin-bottom: 5px;
-              }
-              .lab-subtitle {
-                font-size: 14px;
-                opacity: 0.9;
-              }
-              .patient-info { 
-                display: grid;
-                grid-template-columns: 1fr 1fr;
-                gap: 20px;
-                margin-bottom: 25px;
-                background: #f1f5f9;
-                padding: 15px;
-                border-radius: 8px;
-              }
-              .info-section h3 {
-                color: #1e40af;
-                margin-bottom: 10px;
-                font-size: 16px;
-                border-bottom: 2px solid #3b82f6;
-                padding-bottom: 5px;
-              }
-              .info-row {
-                display: flex;
-                margin-bottom: 5px;
-              }
-              .label { 
-                font-weight: bold; 
-                color: #374151; 
-                min-width: 120px;
-              }
-              .value {
-                color: #1f2937;
-              }
-              .test-results { 
-                background: #ffffff; 
-                padding: 20px; 
-                border-radius: 8px; 
-                border: 2px solid #e5e7eb;
-                margin-bottom: 20px;
-              }
-              .results-table {
-                width: 100%;
-                border-collapse: collapse;
-                margin-bottom: 15px;
-              }
-              .results-table th {
-                background: #3b82f6;
-                color: white;
-                padding: 10px;
-                text-align: left;
-                border: 1px solid #2563eb;
-              }
-              .results-table td {
-                padding: 10px;
-                border: 1px solid #d1d5db;
-                background: #f9fafb;
-              }
-              .interpretation { 
-                background: linear-gradient(135deg, #dbeafe, #bfdbfe); 
-                padding: 20px; 
-                border-radius: 8px; 
-                border-left: 6px solid #3b82f6;
-                margin-bottom: 20px;
-              }
-              .interpretation h3 {
-                color: #1e40af;
-                margin-bottom: 10px;
-              }
-              .notes {
-                background: #fef3c7;
-                padding: 15px;
-                border-radius: 8px;
-                border-left: 4px solid #f59e0b;
-                margin-bottom: 20px;
-              }
-              .footer {
-                text-align: center;
-                margin-top: 30px;
-                padding-top: 20px;
-                border-top: 2px solid #e5e7eb;
-                color: #6b7280;
-                font-size: 12px;
-              }
-              .barcode {
-                text-align: center;
-                font-family: 'Courier New', monospace;
-                font-size: 14px;
-                margin: 20px 0;
-                padding: 10px;
-                background: #f3f4f6;
-                border-radius: 4px;
-              }
-              .certification-badges {
-                display: flex;
-                justify-content: center;
-                gap: 15px;
-                margin: 15px 0;
-              }
-              .badge {
-                background: #1e40af;
-                color: white;
-                padding: 5px 10px;
-                border-radius: 15px;
-                font-size: 10px;
-                font-weight: bold;
-              }
-            </style>
-          </head>
-          <body>
-            <div class="report-container">
-              <div class="header">
-                <div class="lab-name">${result.labName.toUpperCase()}</div>
-                <div class="lab-subtitle">PATHOLOGY & CLINICAL LABORATORY SERVICES</div>
-                <div class="certification-badges">
-                  <span class="badge">NABL ACCREDITED</span>
-                  <span class="badge">CAP CERTIFIED</span>
-                  <span class="badge">ISO 15189</span>
-                </div>
-              </div>
-              
-              <div class="patient-info">
-                <div class="info-section">
-                  <h3>PATIENT INFORMATION</h3>
-                  <div class="info-row">
-                    <span class="label">Name:</span>
-                    <span class="value">${user.name}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="label">Lab No.:</span>
-                    <span class="value">${result.id.toUpperCase()}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="label">Age:</span>
-                    <span class="value">${user.age || "Not specified"} Years</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="label">Gender:</span>
-                    <span class="value">${user.gender || "Not specified"}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="label">Ref By:</span>
-                    <span class="value">${result.doctorName || "Self"}</span>
-                  </div>
-                </div>
-                
-                <div class="info-section">
-                  <h3>COLLECTION DETAILS</h3>
-                  <div class="info-row">
-                    <span class="label">Collected:</span>
-                    <span class="value">${reportDate.toLocaleDateString()} ${reportDate.toLocaleTimeString()}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="label">Received:</span>
-                    <span class="value">${reportDate.toLocaleDateString()} ${new Date(reportDate.getTime() + 30 * 60000).toLocaleTimeString()}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="label">Reported:</span>
-                    <span class="value">${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="label">Report Status:</span>
-                    <span class="value" style="color: #059669; font-weight: bold;">Final</span>
-                  </div>
-                </div>
-              </div>
-              
-              <div class="test-results">
-                <h3 style="color: #1e40af; margin-bottom: 15px;">TEST RESULTS</h3>
-                <table class="results-table">
-                  <thead>
-                    <tr>
-                      <th>Test Name</th>
-                      <th>Results</th>
-                      <th>Units</th>
-                      <th>Bio. Ref. Interval</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td style="font-weight: bold;">${result.testName}</td>
-                      <td>${result.results.split("\n")[0] || "See Below"}</td>
-                      <td>-</td>
-                      <td>${result.results.includes("Normal") ? "Normal" : "See Below"}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              
-              <div class="interpretation">
-                <h3>CLINICAL INTERPRETATION</h3>
-                <p><strong>RESULT:</strong></p>
-                <div style="background: white; padding: 10px; border-radius: 4px; margin: 10px 0;">
-                  <pre style="white-space: pre-wrap; margin: 0;">${result.results}</pre>
-                </div>
-                <p><strong>REMARKS:</strong></p>
-                <div style="background: white; padding: 10px; border-radius: 4px;">
-                  ${result.interpretation}
-                </div>
-              </div>
-              
-              ${
-                result.additionalNotes
-                  ? `
-              <div class="notes">
-                <h3 style="color: #92400e; margin-bottom: 10px;">ADDITIONAL NOTES</h3>
-                <p>${result.additionalNotes}</p>
-              </div>
-              `
-                  : ""
-              }
-              
-              <div class="notes">
-                <h3 style="color: #92400e; margin-bottom: 10px;">CLINICAL NOTES</h3>
-                <ol style="margin: 0; padding-left: 20px;">
-                  <li>Reference ranges are established for the local population and may vary with age, sex, and physiological conditions.</li>
-                  <li>This report should be correlated with clinical findings and other laboratory data.</li>
-                  <li>For any queries regarding this report, please contact the laboratory.</li>
-                  <li>Test conducted using validated methods and quality-controlled procedures.</li>
-                  <li>Results are released only after thorough quality checks and validation.</li>
-                </ol>
-              </div>
-              
-              <div class="barcode">
-                ████████████████████████████<br>
-                ║${result.id.toUpperCase()}║<br>
-                ████████████████████████████<br>
-                Page 1 of 1
-              </div>
-              
-              <div class="footer">
-                <p><strong>Laboratory Director:</strong> Dr. ${result.labName.split(" ")[0]} Pathologist</p>
-                <p><strong>Registration No:</strong> LAB${result.id.slice(-6).toUpperCase()}</p>
-                <p><strong>Date of Issue:</strong> ${new Date().toLocaleDateString()}</p>
-                <p style="margin-top: 15px; color: #059669;">
-                  ✓ This report has been sent to your registered email: ${user.email}
-                </p>
-                <p style="margin-top: 10px; font-style: italic;">
-                  This report is generated electronically and is valid without signature.
-                </p>
-              </div>
-            </div>
-          </body>
-        </html>
-      `)
-      reportWindow.document.close()
+    setBookingLoading(true);
+    try {
+      const isoStart = new Date(`${apptForm.date}T${apptForm.time}:00`).toISOString();
+      await createAppointment({
+        patientId: patientLookupId,
+        practitionerId: apptForm.practitionerId || undefined,
+        startTime: isoStart,
+        appointmentType: apptForm.appointmentType,
+        reason: apptForm.reason.trim(),
+        notes: apptForm.notes.trim() || undefined,
+      });
+      toast.success("Appointment requested and added to your schedule.");
+      setShowBookModal(false);
+      setApptForm((prev) => ({ ...prev, reason: "", notes: "" }));
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to request appointment."
+      );
+    } finally {
+      setBookingLoading(false);
     }
-  }
+  };
+
+  const handleCancelAppointment = async (id: string) => {
+    try {
+      await updateAppointmentStatus(id, "cancelled");
+      toast.success("Appointment cancelled.");
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update appointment."
+      );
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    try {
+      const updated = await updatePatientProfile(patientLookupId, profileForm);
+      updateUser({
+        name: `${updated.firstName} ${updated.lastName}`.trim(),
+        phone: updated.phone || undefined,
+        address: updated.address || undefined,
+        complaint: updated.complaint || undefined,
+        medicalHistory: updated.medicalHistory || undefined,
+      });
+      toast.success("Patient profile updated and synced to FHIR Patient resource.");
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update profile."
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !passwordForm.currentPassword ||
+      !passwordForm.newPassword ||
+      passwordForm.newPassword !== passwordForm.confirmPassword
+    ) {
+      toast.error("Please verify your current and matching new password.");
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      await apiClient("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: passwordForm.currentPassword,
+          newPassword: passwordForm.newPassword,
+        }),
+      });
+      toast.success("Password updated successfully.");
+      setPasswordForm({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to change password."
+      );
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const toPrintable = (r: DiagnosticReport): PrintableReportData => ({
+    id: r.id,
+    fhirId: r.fhirId,
+    testName: r.testName,
+    patientName: r.patientName || user.name,
+    patientFhirId: r.patientFhirId || user.fhirId,
+    labName: r.labName,
+    doctorName: r.doctorName || undefined,
+    date: r.date,
+    status: r.status,
+    results: r.results,
+    interpretation: r.interpretation,
+    additionalNotes: r.additionalNotes,
+    observations: r.observations?.map((o) => ({
+      id: o.id,
+      testName: o.testName,
+      testCode: o.testCode,
+      value: o.value,
+      unit: o.unit,
+      referenceRange: o.referenceRange || undefined,
+      interpretation: o.interpretation,
+    })),
+  });
+
+  const srColumns: ColumnDef<ServiceRequest>[] = [
+    {
+      key: "fhirId",
+      header: "Order ID",
+      sortable: true,
+      sortValue: (r) => r.fhirId,
+      render: (r) => (
+        <span className="font-mono text-xs text-[#12345B] font-medium">
+          {r.fhirId}
+        </span>
+      ),
+    },
+    {
+      key: "tests",
+      header: "Requested Panels",
+      render: (r) => (
+        <div>
+          <p className="font-medium text-[#172B4D]">{r.tests.join(", ")}</p>
+          {r.clinicalReasoning && (
+            <p className="text-xs text-[#64748B] line-clamp-1">
+              {r.clinicalReasoning}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "doctorName",
+      header: "Ordering Physician",
+      sortable: true,
+      sortValue: (r) => r.doctorName || "",
+      render: (r) => (
+        <span className="text-sm text-[#172B4D]">
+          {r.doctorName || "Attending Physician"}
+        </span>
+      ),
+    },
+    {
+      key: "labName",
+      header: "Laboratory",
+      render: (r) => (
+        <span className="text-sm text-[#64748B]">
+          {r.labName || "Assigned Lab"}
+        </span>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      sortable: true,
+      sortValue: (r) => r.status,
+      render: (r) => <StatusBadge status={r.status} />,
+    },
+    {
+      key: "requestDate",
+      header: "Requested",
+      sortable: true,
+      sortValue: (r) => r.requestDate,
+      render: (r) => (
+        <span className="text-xs text-[#64748B]">
+          {r.requestDate ? new Date(r.requestDate).toLocaleDateString() : "-"}
+        </span>
+      ),
+    },
+  ];
+
+  const reportColumns: ColumnDef<DiagnosticReport>[] = [
+    {
+      key: "testName",
+      header: "Test / Panel",
+      sortable: true,
+      sortValue: (r) => r.testName,
+      render: (r) => (
+        <div>
+          <p className="font-medium text-[#172B4D]">{r.testName}</p>
+          <p className="text-xs font-mono text-[#64748B]">{r.fhirId}</p>
+        </div>
+      ),
+    },
+    {
+      key: "labName",
+      header: "Laboratory",
+      render: (r) => <span className="text-sm text-[#172B4D]">{r.labName}</span>,
+    },
+    {
+      key: "interpretation",
+      header: "Interpretation",
+      render: (r) => (
+        <span className="text-xs text-[#172B4D] line-clamp-2">
+          {r.interpretation}
+        </span>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (r) => <StatusBadge status={r.status} />,
+    },
+    {
+      key: "date",
+      header: "Issued",
+      sortable: true,
+      sortValue: (r) => r.date,
+      render: (r) => (
+        <span className="text-xs text-[#64748B]">
+          {r.date ? new Date(r.date).toLocaleDateString() : "-"}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "Report Access",
+      render: (r) => (
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs"
+            onClick={() => setViewingReport(toPrintable(r))}
+          >
+            <Eye className="h-3.5 w-3.5 mr-1" />
+            View
+          </Button>
+          <Button
+            size="sm"
+            className="h-8 text-xs bg-[#12345B] hover:bg-[#0E2947] text-white"
+            onClick={() => downloadStructuredReport(toPrintable(r))}
+          >
+            <Download className="h-3.5 w-3.5 mr-1" />
+            Download
+          </Button>
+          {r.paymentStatus !== "paid" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 text-xs text-[#2563EB]"
+              onClick={() => setPaymentReport(r)}
+              title="Pay Diagnostic Invoice"
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-purple-50 to-pink-50">
-      {/* Enhanced Header */}
-      <div className="bg-white shadow-xl border-b border-blue-200">
-        <div className="container mx-auto px-4 py-6">
-          <div className="flex justify-between items-center">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-purple-600 rounded-full flex items-center justify-center shadow-lg">
-                <User className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-gray-800">Patient Dashboard</h1>
-                <p className="text-blue-600 font-medium">Welcome, {user.name}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 px-3 py-1">
-                Patient ID: {user.fhirId}
-              </Badge>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onLogout}
-                className="hover:bg-red-50 hover:text-red-600 hover:border-red-200"
-              >
-                <LogOut className="w-4 h-4 mr-2" />
-                Logout
-              </Button>
-            </div>
-          </div>
+    <AppShell
+      roleLabel="Patient Portal"
+      roleAccent="patient"
+      userName={records?.patient ? `${records.patient.firstName} ${records.patient.lastName}` : user.name}
+      userEmail={user.email}
+      fhirId={user.fhirId}
+      navItems={navItems}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      onLogout={onLogout}
+      headerActions={
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={loadData}
+            disabled={loading}
+            className="border-[#E5EAF1]"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`}
+            />
+            Refresh
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => setShowBookModal(true)}
+            className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+          >
+            <Plus className="h-3.5 w-3.5 mr-1.5" />
+            Request Appointment
+          </Button>
         </div>
-      </div>
-
-      <div className="container mx-auto px-4 py-8">
-        <Tabs defaultValue="prescriptions" className="space-y-8">
-          <TabsList className="grid w-full grid-cols-6 bg-white shadow-lg rounded-xl p-2">
-            <TabsTrigger
-              value="prescriptions"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-blue-500 data-[state=active]:to-purple-600 data-[state=active]:text-white"
-            >
-              Test Prescriptions
-            </TabsTrigger>
-            <TabsTrigger
-              value="results"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-blue-500 data-[state=active]:to-purple-600 data-[state=active]:text-white"
-            >
-              Test Results
-            </TabsTrigger>
-            <TabsTrigger
-              value="medicines"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-blue-500 data-[state=active]:to-purple-600 data-[state=active]:text-white"
-            >
-              Medicines
-            </TabsTrigger>
-            <TabsTrigger
-              value="follow-ups"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-blue-500 data-[state=active]:to-purple-600 data-[state=active]:text-white"
-            >
-              Follow-ups
-            </TabsTrigger>
-            <TabsTrigger
-              value="labs"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-blue-500 data-[state=active]:to-purple-600 data-[state=active]:text-white"
-            >
-              Find Labs
-            </TabsTrigger>
-            <TabsTrigger
-              value="profile"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-blue-500 data-[state=active]:to-purple-600 data-[state=active]:text-white"
-            >
-              Profile
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="prescriptions" className="space-y-6">
-            <h2 className="text-3xl font-bold text-gray-800">Your Test Prescriptions</h2>
-
-            {prescriptions.length === 0 ? (
-              <Card className="shadow-xl border-0 bg-gradient-to-r from-blue-50 to-purple-50">
-                <CardContent className="pt-8">
-                  <div className="text-center py-12">
-                    <FileText className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                    <p className="text-xl text-gray-600 mb-2">No prescriptions yet</p>
-                    <p className="text-gray-500">
-                      Your doctor will review your complaint and prescribe necessary tests
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-6">
-                {prescriptions.map((prescription) => (
-                  <Card
-                    key={prescription.id}
-                    className="shadow-xl border-0 bg-white hover:shadow-2xl transition-all duration-300"
-                  >
-                    <CardHeader className="bg-gradient-to-r from-blue-50 to-purple-50 rounded-t-lg">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <CardTitle className="text-xl text-gray-800">{prescription.doctorName}</CardTitle>
-                          <CardDescription className="text-gray-600">
-                            Prescribed on {new Date(prescription.date).toLocaleDateString()}
-                          </CardDescription>
-                        </div>
-                        <Badge
-                          variant={prescription.status === "completed" ? "default" : "secondary"}
-                          className={
-                            prescription.status === "completed"
-                              ? "bg-green-500 text-white"
-                              : "bg-yellow-100 text-yellow-800"
-                          }
-                        >
-                          {prescription.status === "completed" ? (
-                            <CheckCircle className="w-3 h-3 mr-1" />
-                          ) : (
-                            <Clock className="w-3 h-3 mr-1" />
-                          )}
-                          {prescription.status}
-                        </Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="p-6">
-                      <div className="space-y-4">
-                        {/* Original Complaint */}
-                        <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-4 rounded-lg border-l-4 border-blue-500">
-                          <h5 className="font-semibold text-blue-800 mb-2">Your Original Complaint:</h5>
-                          <p className="text-blue-700">{prescription.originalComplaint}</p>
-                        </div>
-
-                        {/* Clinical Reasoning */}
-                        <div className="bg-gradient-to-r from-yellow-50 to-yellow-100 p-4 rounded-lg border-l-4 border-yellow-500">
-                          <h5 className="font-semibold text-yellow-800 mb-2">Doctor's Assessment:</h5>
-                          <p className="text-yellow-700">{prescription.clinicalReasoning}</p>
-                        </div>
-
-                        {/* Prescribed Tests */}
-                        <div>
-                          <h4 className="font-semibold mb-3">Prescribed Tests:</h4>
-                          <div className="grid grid-cols-2 gap-2">
-                            {prescription.tests.map((test: string, index: number) => (
-                              <Badge key={index} variant="outline" className="justify-start p-2 bg-gray-50">
-                                {test}
-                              </Badge>
-                            ))}
-                          </div>
-                        </div>
-
-                        {prescription.selectedLab && (
-                          <div className="bg-gradient-to-r from-green-50 to-green-100 p-4 rounded-lg border-l-4 border-green-500">
-                            <h5 className="font-semibold text-green-800 mb-2">Selected Lab:</h5>
-                            <p className="text-green-700">{prescription.selectedLab.name}</p>
-                            <p className="text-xs text-green-600">{prescription.selectedLab.address}</p>
-                          </div>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
+      }
+    >
+      {/* DASHBOARD OVERVIEW */}
+      {activeTab === "dashboard" && (
+        <div className="space-y-6">
+          {/* Welcome Banner + Profile Summary */}
+          <Card className="border-[#E5EAF1] bg-white shadow-xs">
+            <CardContent className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#2563EB]">
+                  Personal Health Workspace
+                </p>
+                <h2 className="text-2xl font-bold text-[#12345B]">
+                  Welcome back, {records?.patient.firstName || user.name}
+                </h2>
+                <p className="text-sm text-[#64748B]">
+                  Track your laboratory service requests, appointments, and
+                  verified HL7 FHIR R4 diagnostic reports.
+                </p>
               </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="results" className="space-y-6">
-            <h2 className="text-3xl font-bold text-gray-800">Your Test Results</h2>
-
-            {testResults.length === 0 ? (
-              <Card className="shadow-xl border-0 bg-gradient-to-r from-green-50 to-blue-50">
-                <CardContent className="pt-8">
-                  <div className="text-center py-12">
-                    <FileText className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                    <p className="text-xl text-gray-600 mb-2">No test results yet</p>
-                    <p className="text-gray-500">Results will appear here once your tests are completed</p>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-6">
-                {testResults.map((result) => (
-                  <Card
-                    key={result.id}
-                    className="shadow-xl border-0 bg-white hover:shadow-2xl transition-all duration-300"
-                  >
-                    <CardHeader className="bg-gradient-to-r from-green-50 to-blue-50 rounded-t-lg">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <CardTitle className="text-xl text-gray-800">{result.testName}</CardTitle>
-                          <CardDescription className="text-gray-600">
-                            {result.labName} • {new Date(result.date).toLocaleDateString()}
-                          </CardDescription>
-                        </div>
-                        <div className="flex gap-2">
-                          <Badge className="bg-green-500 text-white">
-                            <CheckCircle className="w-3 h-3 mr-1" />
-                            Completed
-                          </Badge>
-                          {!isResultPaid(result.id) && (
-                            <Badge className="bg-red-500 text-white animate-pulse">
-                              <CreditCard className="w-3 h-3 mr-1" />
-                              Payment Required
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="p-6">
-                      <div className="space-y-4">
-                        {!isResultPaid(result.id) ? (
-                          <div className="bg-gradient-to-r from-red-50 to-red-100 p-4 rounded-lg border-l-4 border-red-500">
-                            <h5 className="font-semibold text-red-800 mb-2">Payment Required</h5>
-                            <p className="text-red-700 mb-3">
-                              Please complete payment to access your test results and download the report.
-                            </p>
-                            <Button
-                              onClick={() => handlePayment(result)}
-                              className="bg-red-600 hover:bg-red-700 text-white"
-                            >
-                              <CreditCard className="w-4 h-4 mr-2" />
-                              Pay Now - ₹299
-                            </Button>
-                          </div>
-                        ) : (
-                          <>
-                            {result.results && (
-                              <div className="bg-gray-50 p-4 rounded-lg border">
-                                <h5 className="font-semibold mb-2">Test Results:</h5>
-                                <pre className="text-sm whitespace-pre-wrap">{result.results}</pre>
-                              </div>
-                            )}
-
-                            {result.interpretation && (
-                              <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-4 rounded-lg border-l-4 border-blue-500">
-                                <h5 className="font-semibold text-blue-800 mb-2">Clinical Interpretation:</h5>
-                                <p className="text-blue-700">{result.interpretation}</p>
-                              </div>
-                            )}
-
-                            {result.additionalNotes && (
-                              <div className="bg-gradient-to-r from-yellow-50 to-yellow-100 p-4 rounded-lg border-l-4 border-yellow-500">
-                                <h5 className="font-semibold text-yellow-800 mb-2">Additional Notes:</h5>
-                                <p className="text-yellow-700">{result.additionalNotes}</p>
-                              </div>
-                            )}
-
-                            <div className="bg-gradient-to-r from-green-50 to-green-100 p-4 rounded-lg border-l-4 border-green-500">
-                              <p className="text-green-800">
-                                📧 This report has been automatically sent to your email: {user.email}
-                              </p>
-                            </div>
-
-                            <div className="flex gap-3">
-                              <Button
-                                size="sm"
-                                onClick={() => downloadReport(result)}
-                                className="bg-blue-600 hover:bg-blue-700"
-                              >
-                                <Download className="w-4 h-4 mr-2" />
-                                Download Professional Report
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => viewDetailedReport(result)}
-                                className="hover:bg-blue-50"
-                              >
-                                <Eye className="w-4 h-4 mr-2" />
-                                View Full Report
-                              </Button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setActiveTab("diagnostic-reports")}
+                >
+                  <ClipboardCheck className="h-4 w-4 mr-1.5 text-[#16A36A]" />
+                  View Reports
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => setShowBookModal(true)}
+                  className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+                >
+                  <Calendar className="h-4 w-4 mr-1.5" />
+                  Book Appointment
+                </Button>
               </div>
-            )}
-          </TabsContent>
+            </CardContent>
+          </Card>
 
-          <TabsContent value="medicines" className="space-y-6">
-            <h2 className="text-3xl font-bold text-gray-800">Medicine Prescriptions</h2>
+          {/* KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <StatCard
+              title="Total Test Requests"
+              value={totalRequests}
+              subtitle="FHIR ServiceRequests"
+              icon={FileText}
+              tone="navy"
+            />
+            <StatCard
+              title="Completed Tests"
+              value={completedTests}
+              subtitle="Processed by laboratory"
+              icon={CheckCircle2}
+              tone="success"
+            />
+            <StatCard
+              title="Pending Reports"
+              value={pendingReports}
+              subtitle="Awaiting completion"
+              icon={Clock}
+              tone="warning"
+            />
+            <StatCard
+              title="Upcoming Appointments"
+              value={upcomingAppointments.length}
+              subtitle="Scheduled visits"
+              icon={Calendar}
+              tone="blue"
+            />
+          </div>
 
-            {medicinePrescriptions.length === 0 ? (
-              <Card className="shadow-xl border-0 bg-gradient-to-r from-purple-50 to-pink-50">
-                <CardContent className="pt-8">
-                  <div className="text-center py-12">
-                    <Pill className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                    <p className="text-xl text-gray-600 mb-2">No medicine prescriptions yet</p>
-                    <p className="text-gray-500">Medicine prescriptions from your doctor will appear here</p>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-6">
-                {medicinePrescriptions.map((prescription) => (
-                  <Card
-                    key={prescription.id}
-                    className="shadow-xl border-0 bg-white hover:shadow-2xl transition-all duration-300"
-                  >
-                    <CardHeader className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-t-lg">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <CardTitle className="text-xl text-gray-800 flex items-center gap-2">
-                            <Pill className="w-5 h-5 text-purple-600" />
-                            Medicine Prescription
-                          </CardTitle>
-                          <CardDescription className="text-gray-600">
-                            Prescribed by {prescription.doctorName} •{" "}
-                            {new Date(prescription.prescriptionDate).toLocaleDateString()}
-                          </CardDescription>
-                        </div>
-                        <Badge className="bg-purple-500 text-white">{prescription.status}</Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="p-6">
-                      <div className="space-y-4">
-                        <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-4 rounded-lg border-l-4 border-blue-500">
-                          <h5 className="font-semibold text-blue-800 mb-2">Related to Test:</h5>
-                          <p className="text-blue-700">{prescription.testName}</p>
-                        </div>
-
-                        <div>
-                          <h4 className="font-semibold mb-3">Prescribed Medicines:</h4>
-                          <div className="space-y-3">
-                            {prescription.medicines.map((medicine: any, index: number) => (
-                              <div key={index} className="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
-                                <div className="flex justify-between items-start mb-2">
-                                  <h5 className="font-semibold text-gray-800">{medicine.name}</h5>
-                                  <Badge variant="outline" className="bg-purple-50 text-purple-700">
-                                    {medicine.duration}
-                                  </Badge>
-                                </div>
-                                <div className="grid grid-cols-2 gap-4 text-sm text-gray-600">
-                                  <p>
-                                    <strong>Dosage:</strong> {medicine.dosage}
-                                  </p>
-                                  <p>
-                                    <strong>Frequency:</strong> {medicine.frequency}
-                                  </p>
-                                </div>
-                                {medicine.instructions && (
-                                  <div className="mt-2 p-2 bg-yellow-50 rounded text-sm text-yellow-800">
-                                    <strong>Instructions:</strong> {medicine.instructions}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="follow-ups" className="space-y-6">
-            <h2 className="text-3xl font-bold text-gray-800">Follow-up Appointments</h2>
-
-            {followUps.length === 0 ? (
-              <Card className="shadow-xl border-0 bg-gradient-to-r from-indigo-50 to-purple-50">
-                <CardContent className="pt-8">
-                  <div className="text-center py-12">
-                    <Calendar className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                    <p className="text-xl text-gray-600 mb-2">No follow-up appointments scheduled</p>
-                    <p className="text-gray-500">
-                      Your doctor will schedule follow-ups if needed based on your test results
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-6">
-                {followUps.map((followUp) => (
-                  <Card
-                    key={followUp.id}
-                    className="shadow-xl border-0 bg-white hover:shadow-2xl transition-all duration-300"
-                  >
-                    <CardHeader className="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-t-lg">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <CardTitle className="text-xl text-gray-800">Follow-up with {followUp.doctorName}</CardTitle>
-                          <CardDescription className="text-gray-600">
-                            Scheduled for {new Date(followUp.appointmentDate).toLocaleDateString()} at{" "}
-                            {followUp.appointmentTime}
-                          </CardDescription>
-                        </div>
-                        <Badge
-                          variant={followUp.status === "confirmed" ? "default" : "secondary"}
-                          className={followUp.status === "confirmed" ? "bg-green-500 text-white" : ""}
-                        >
-                          {followUp.status}
-                        </Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="p-6">
-                      <div className="space-y-4">
-                        <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-4 rounded-lg border-l-4 border-blue-500">
-                          <h5 className="font-semibold text-blue-800 mb-2">Reason for Follow-up:</h5>
-                          <p className="text-blue-700">{followUp.reason}</p>
-                        </div>
-
-                        {followUp.instructions && (
-                          <div className="bg-gradient-to-r from-yellow-50 to-yellow-100 p-4 rounded-lg border-l-4 border-yellow-500">
-                            <h5 className="font-semibold text-yellow-800 mb-2">Instructions:</h5>
-                            <p className="text-yellow-700">{followUp.instructions}</p>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-4 text-sm text-gray-600">
-                          <p>
-                            <strong>Location:</strong> {followUp.location || "To be confirmed"}
-                          </p>
-                          <p>
-                            <strong>Duration:</strong> {followUp.duration || "30 minutes"}
-                          </p>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="labs" className="space-y-6">
-            <div className="flex items-center gap-3 mb-6">
-              <MapPin className="w-8 h-8 text-blue-600" />
-              <h2 className="text-3xl font-bold text-gray-800">Find Nearby Pathology Labs</h2>
-            </div>
-            <div className="bg-white rounded-xl shadow-xl p-6">
-              <MapIntegration showLabSelection={false} />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="profile" className="space-y-6">
-            <h2 className="text-3xl font-bold text-gray-800">Patient Profile</h2>
-            <Card className="shadow-xl border-0 bg-white">
-              <CardHeader className="bg-gradient-to-r from-blue-50 to-purple-50 rounded-t-lg">
-                <CardTitle className="text-xl">Personal Information</CardTitle>
-              </CardHeader>
-              <CardContent className="p-6 space-y-6">
-                <div className="grid grid-cols-2 gap-6">
-                  <div>
-                    <label className="text-sm font-semibold text-gray-600">Name</label>
-                    <p className="text-lg text-gray-800">{user.name}</p>
-                  </div>
-                  <div>
-                    <label className="text-sm font-semibold text-gray-600">Email</label>
-                    <p className="text-lg text-gray-800">{user.email}</p>
-                  </div>
-                  <div>
-                    <label className="text-sm font-semibold text-gray-600">Age</label>
-                    <p className="text-lg text-gray-800">{user.age}</p>
-                  </div>
-                  <div>
-                    <label className="text-sm font-semibold text-gray-600">Phone</label>
-                    <p className="text-lg text-gray-800">{user.phone}</p>
-                  </div>
-                  <div className="col-span-2">
-                    <label className="text-sm font-semibold text-gray-600">Assigned Doctor</label>
-                    <p className="text-lg text-gray-800">{user.assignedDoctor?.name}</p>
-                  </div>
-                  <div className="col-span-2">
-                    <label className="text-sm font-semibold text-gray-600">Original Complaint</label>
-                    <p className="text-lg text-gray-800">{user.complaint}</p>
-                  </div>
+          {/* Recent Test Requests & Recent Diagnostic Reports */}
+          <div className="grid lg:grid-cols-2 gap-6">
+            <Card className="border-[#E5EAF1] bg-white shadow-xs">
+              <CardHeader className="border-b border-[#E5EAF1] flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle className="text-base text-[#12345B]">
+                    Recent Test Requests
+                  </CardTitle>
+                  <CardDescription className="text-xs text-[#64748B]">
+                    Latest physician-ordered pathology panels
+                  </CardDescription>
                 </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setActiveTab("service-requests")}
+                  className="text-xs text-[#2563EB]"
+                >
+                  View all
+                </Button>
+              </CardHeader>
+              <CardContent className="pt-4">
+                {serviceRequests.length === 0 ? (
+                  <p className="text-sm text-[#64748B] py-8 text-center">
+                    No test requests yet. Request an appointment with your
+                    physician to begin evaluation.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {serviceRequests.slice(0, 4).map((sr) => (
+                      <div
+                        key={sr.id}
+                        className="flex items-start justify-between gap-3 rounded-lg border border-[#E5EAF1] p-3.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#172B4D] truncate">
+                            {sr.tests.join(", ")}
+                          </p>
+                          <p className="text-xs text-[#64748B]">
+                            {sr.doctorName || "Physician"} •{" "}
+                            {sr.labName || "Laboratory"}
+                          </p>
+                        </div>
+                        <StatusBadge status={sr.status} />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </CardContent>
             </Card>
-          </TabsContent>
-        </Tabs>
-      </div>
 
-      {/* Payment Modal */}
-      {showPaymentModal && selectedResult && (
+            <Card className="border-[#E5EAF1] bg-white shadow-xs">
+              <CardHeader className="border-b border-[#E5EAF1] flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle className="text-base text-[#12345B]">
+                    Recent Diagnostic Reports
+                  </CardTitle>
+                  <CardDescription className="text-xs text-[#64748B]">
+                    Completed laboratory results ready for review
+                  </CardDescription>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setActiveTab("diagnostic-reports")}
+                  className="text-xs text-[#2563EB]"
+                >
+                  View all
+                </Button>
+              </CardHeader>
+              <CardContent className="pt-4">
+                {reports.length === 0 ? (
+                  <p className="text-sm text-[#64748B] py-8 text-center">
+                    No diagnostic reports published yet.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {reports.slice(0, 4).map((rep) => (
+                      <div
+                        key={rep.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-[#E5EAF1] p-3.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#172B4D] truncate">
+                            {rep.testName}
+                          </p>
+                          <p className="text-xs text-[#64748B] truncate">
+                            {rep.labName} • {rep.interpretation}
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setViewingReport(toPrintable(rep))}
+                          className="h-8 text-xs shrink-0"
+                        >
+                          <Eye className="h-3.5 w-3.5 mr-1" />
+                          Open
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Profile Summary & Medical History + Quick Actions */}
+          <div className="grid lg:grid-cols-3 gap-6">
+            <Card className="lg:col-span-2 border-[#E5EAF1] bg-white shadow-xs">
+              <CardHeader className="border-b border-[#E5EAF1]">
+                <CardTitle className="text-base text-[#12345B]">
+                  Medical History &amp; Active Prescriptions
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4 space-y-4 text-sm">
+                <div className="rounded-lg border border-[#E5EAF1] bg-[#F5F8FC] p-3.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                    Presenting Complaint
+                  </p>
+                  <p className="mt-1 text-[#172B4D]">
+                    {records?.patient.complaint || "None recorded"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                    Documented Medical History
+                  </p>
+                  <p className="mt-1 text-[#172B4D]">
+                    {records?.patient.medicalHistory || "No prior conditions documented."}
+                  </p>
+                </div>
+                {prescriptions.length > 0 && (
+                  <div className="pt-2 border-t border-[#E5EAF1]">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B] mb-2 flex items-center gap-1.5">
+                      <Pill className="h-3.5 w-3.5 text-[#2563EB]" />
+                      Recent Medication Prescriptions
+                    </p>
+                    <div className="space-y-2">
+                      {prescriptions.slice(0, 2).map((rx) => (
+                        <div
+                          key={rx.id}
+                          className="rounded-lg border border-[#E5EAF1] p-3 text-xs"
+                        >
+                          <p className="font-semibold text-[#172B4D]">
+                            {rx.medicines.map((m) => `${m.name} (${m.dosage})`).join(", ")}
+                          </p>
+                          <p className="text-[#64748B] mt-0.5">
+                            Prescribed by {rx.doctorName || "Physician"}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="border-[#E5EAF1] bg-white shadow-xs">
+              <CardHeader className="border-b border-[#E5EAF1]">
+                <CardTitle className="text-base text-[#12345B]">
+                  Quick Actions
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4 space-y-2.5">
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => setShowBookModal(true)}
+                >
+                  <Calendar className="h-4 w-4 mr-2 text-[#2563EB]" />
+                  Request Doctor Appointment
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => setActiveTab("service-requests")}
+                >
+                  <FileText className="h-4 w-4 mr-2 text-[#12345B]" />
+                  Track Service Requests
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => setActiveTab("medical-records")}
+                >
+                  <FolderHeart className="h-4 w-4 mr-2 text-[#16A36A]" />
+                  Open Full Medical Record
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => setActiveTab("appointments")}
+                >
+                  <MapPin className="h-4 w-4 mr-2 text-[#E9A23B]" />
+                  Find Nearby Pathology Labs
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* MY PROFILE */}
+      {activeTab === "profile" && (
+        <Card className="border-[#E5EAF1] bg-white shadow-xs max-w-3xl">
+          <CardHeader className="border-b border-[#E5EAF1]">
+            <CardTitle className="text-lg text-[#12345B]">
+              Patient Profile &amp; Demographics
+            </CardTitle>
+            <CardDescription className="text-xs text-[#64748B]">
+              Updates persist to PostgreSQL and regenerate your HL7 FHIR R4
+              Patient resource ({user.fhirId}).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-6">
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="prof-first">First Name</Label>
+                  <Input
+                    id="prof-first"
+                    value={profileForm.firstName}
+                    onChange={(e) =>
+                      setProfileForm({
+                        ...profileForm,
+                        firstName: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="prof-last">Last Name</Label>
+                  <Input
+                    id="prof-last"
+                    value={profileForm.lastName}
+                    onChange={(e) =>
+                      setProfileForm({
+                        ...profileForm,
+                        lastName: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="prof-phone">Phone Number</Label>
+                  <Input
+                    id="prof-phone"
+                    value={profileForm.phone}
+                    onChange={(e) =>
+                      setProfileForm({ ...profileForm, phone: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="prof-gender">Gender</Label>
+                  <Select
+                    value={profileForm.gender}
+                    onValueChange={(value) =>
+                      setProfileForm({ ...profileForm, gender: value })
+                    }
+                  >
+                    <SelectTrigger id="prof-gender">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="female">Female</SelectItem>
+                      <SelectItem value="male">Male</SelectItem>
+                      <SelectItem value="other">Other</SelectItem>
+                      <SelectItem value="unknown">Unknown</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="sm:col-span-2 space-y-1.5">
+                  <Label htmlFor="prof-addr">Street Address</Label>
+                  <Input
+                    id="prof-addr"
+                    value={profileForm.address}
+                    onChange={(e) =>
+                      setProfileForm({
+                        ...profileForm,
+                        address: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="prof-city">City</Label>
+                  <Input
+                    id="prof-city"
+                    value={profileForm.city}
+                    onChange={(e) =>
+                      setProfileForm({ ...profileForm, city: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="prof-zip">Postal Code</Label>
+                  <Input
+                    id="prof-zip"
+                    value={profileForm.postalCode}
+                    onChange={(e) =>
+                      setProfileForm({
+                        ...profileForm,
+                        postalCode: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="prof-complaint">Primary Health Complaint</Label>
+                <Textarea
+                  id="prof-complaint"
+                  rows={2}
+                  value={profileForm.complaint}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      complaint: e.target.value,
+                    })
+                  }
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="prof-history">Medical History</Label>
+                <Textarea
+                  id="prof-history"
+                  rows={3}
+                  value={profileForm.medicalHistory}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      medicalHistory: e.target.value,
+                    })
+                  }
+                />
+              </div>
+
+              <Button
+                type="submit"
+                disabled={savingProfile}
+                className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                {savingProfile && (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                )}
+                Save Profile Changes
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* APPOINTMENTS & LAB LOCATOR */}
+      {activeTab === "appointments" && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#12345B]">
+                Appointments &amp; Pathology Lab Finder
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Request physician consultations or explore nearby pathology
+                collection centers.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => setShowBookModal(true)}
+              className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+            >
+              <Plus className="h-4 w-4 mr-1.5" />
+              Request Appointment
+            </Button>
+          </div>
+
+          <DataTable
+            data={appointments}
+            keyExtractor={(a) => a.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            emptyIcon={Calendar}
+            emptyTitle="No appointments scheduled"
+            emptyDescription="Click Request Appointment to schedule a consultation with your physician."
+            searchPlaceholder="Search appointments..."
+            searchFilter={(a, q) =>
+              (a.doctorName || "").toLowerCase().includes(q) ||
+              (a.reason || "").toLowerCase().includes(q) ||
+              a.status.toLowerCase().includes(q)
+            }
+            columns={[
+              {
+                key: "startTime",
+                header: "Date & Time",
+                sortable: true,
+                sortValue: (a) => a.startTime,
+                render: (a) => (
+                  <div>
+                    <p className="font-medium text-[#172B4D]">
+                      {a.startTime
+                        ? new Date(a.startTime).toLocaleDateString()
+                        : "-"}
+                    </p>
+                    <p className="text-xs text-[#64748B]">
+                      {a.startTime
+                        ? new Date(a.startTime).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : ""}
+                    </p>
+                  </div>
+                ),
+              },
+              {
+                key: "doctorName",
+                header: "Clinician / Lab",
+                render: (a) => (
+                  <span className="text-sm text-[#172B4D]">
+                    {a.doctorName || a.labName || "Care Team"}
+                  </span>
+                ),
+              },
+              {
+                key: "reason",
+                header: "Reason",
+                render: (a) => (
+                  <span className="text-sm text-[#64748B]">
+                    {a.reason || a.appointmentType || "Consultation"}
+                  </span>
+                ),
+              },
+              {
+                key: "status",
+                header: "Status",
+                render: (a) => <StatusBadge status={a.status} />,
+              },
+              {
+                key: "actions",
+                header: "Action",
+                render: (a) =>
+                  a.status !== "cancelled" && a.status !== "fulfilled" ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleCancelAppointment(a.id)}
+                      className="h-7 text-xs text-[#DC4C4C] hover:bg-red-50"
+                    >
+                      Cancel
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-[#64748B]">—</span>
+                  ),
+              },
+            ]}
+          />
+
+          <div className="pt-2">
+            <MapIntegration showLabSelection={false} />
+          </div>
+        </div>
+      )}
+
+      {/* SERVICE REQUESTS */}
+      {activeTab === "service-requests" && (
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-lg font-bold text-[#12345B]">
+              Pathology Service Requests
+            </h2>
+            <p className="text-xs text-[#64748B]">
+              Real-time order statuses synchronized with your physician and
+              assigned laboratory.
+            </p>
+          </div>
+          <DataTable
+            data={serviceRequests}
+            columns={srColumns}
+            keyExtractor={(r) => r.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            searchPlaceholder="Search by test, order ID, or status..."
+            searchFilter={(r, q) =>
+              r.fhirId.toLowerCase().includes(q) ||
+              r.tests.join(" ").toLowerCase().includes(q) ||
+              (r.doctorName || "").toLowerCase().includes(q) ||
+              r.status.toLowerCase().includes(q)
+            }
+            emptyIcon={FileText}
+            emptyTitle="No service requests found"
+            emptyDescription="When your physician orders pathology panels, they will appear here."
+          />
+        </div>
+      )}
+
+      {/* MEDICAL RECORDS */}
+      {activeTab === "medical-records" && records && (
+        <div className="space-y-6">
+          <PatientDetailsView
+            records={records}
+            title="My Longitudinal Medical Record"
+          />
+
+          {prescriptions.length > 0 && (
+            <Card className="border-[#E5EAF1] bg-white shadow-xs">
+              <CardHeader className="border-b border-[#E5EAF1]">
+                <CardTitle className="text-base text-[#12345B] flex items-center gap-2">
+                  <Pill className="h-4 w-4 text-[#2563EB]" />
+                  Medication Prescriptions (FHIR MedicationRequest)
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4 space-y-3">
+                {prescriptions.map((rx) => (
+                  <div
+                    key={rx.id}
+                    className="rounded-lg border border-[#E5EAF1] p-4 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-semibold text-[#172B4D]">
+                        {rx.doctorName || "Physician"} •{" "}
+                        {rx.testName || "Clinical Follow-up"}
+                      </p>
+                      <StatusBadge status={rx.status} />
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      {rx.medicines.map((med, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-md bg-[#F5F8FC] border border-[#E5EAF1] p-2.5 text-xs"
+                        >
+                          <p className="font-semibold text-[#12345B]">
+                            {med.name} — {med.dosage}
+                          </p>
+                          <p className="text-[#64748B]">
+                            {med.frequency} · {med.duration}
+                          </p>
+                          {med.instructions && (
+                            <p className="text-[#172B4D] mt-1">
+                              {med.instructions}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* DIAGNOSTIC REPORTS */}
+      {activeTab === "diagnostic-reports" && (
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-lg font-bold text-[#12345B]">
+              Diagnostic Reports
+            </h2>
+            <p className="text-xs text-[#64748B]">
+              Review completed laboratory results, clinical interpretations, and
+              download structured HL7 FHIR reports.
+            </p>
+          </div>
+          <DataTable
+            data={reports}
+            columns={reportColumns}
+            keyExtractor={(r) => r.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            searchPlaceholder="Search reports by test name or lab..."
+            searchFilter={(r, q) =>
+              r.testName.toLowerCase().includes(q) ||
+              r.labName.toLowerCase().includes(q) ||
+              r.interpretation.toLowerCase().includes(q)
+            }
+            emptyIcon={ClipboardCheck}
+            emptyTitle="No diagnostic reports available"
+            emptyDescription="Completed reports will appear here as soon as the laboratory publishes them."
+          />
+        </div>
+      )}
+
+      {/* SETTINGS */}
+      {activeTab === "settings" && (
+        <Card className="border-[#E5EAF1] bg-white shadow-xs max-w-xl">
+          <CardHeader className="border-b border-[#E5EAF1]">
+            <CardTitle className="text-lg text-[#12345B]">
+              Account &amp; Security Settings
+            </CardTitle>
+            <CardDescription className="text-xs text-[#64748B]">
+              Update your portal password for username{" "}
+              <span className="font-mono">{user.username}</span>.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-6">
+            <form onSubmit={handleChangePassword} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="cur-pwd">Current Password</Label>
+                <Input
+                  id="cur-pwd"
+                  type="password"
+                  value={passwordForm.currentPassword}
+                  onChange={(e) =>
+                    setPasswordForm({
+                      ...passwordForm,
+                      currentPassword: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-pwd">New Password</Label>
+                <Input
+                  id="new-pwd"
+                  type="password"
+                  value={passwordForm.newPassword}
+                  onChange={(e) =>
+                    setPasswordForm({
+                      ...passwordForm,
+                      newPassword: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="conf-pwd">Confirm New Password</Label>
+                <Input
+                  id="conf-pwd"
+                  type="password"
+                  value={passwordForm.confirmPassword}
+                  onChange={(e) =>
+                    setPasswordForm({
+                      ...passwordForm,
+                      confirmPassword: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <Button
+                type="submit"
+                disabled={changingPassword}
+                className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                {changingPassword && (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                )}
+                Update Password
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Book Appointment Modal */}
+      <Dialog open={showBookModal} onOpenChange={setShowBookModal}>
+        <DialogContent className="sm:max-w-lg border-[#E5EAF1] bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-[#12345B]">
+              Request Clinical Appointment
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#64748B]">
+              Creates a FHIR Appointment visible to your selected physician.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleBookAppointment} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="appt-doc">Attending Physician</Label>
+              <Select
+                value={apptForm.practitionerId}
+                onValueChange={(value) =>
+                  setApptForm({ ...apptForm, practitionerId: value })
+                }
+              >
+                <SelectTrigger id="appt-doc">
+                  <SelectValue placeholder="Select physician" />
+                </SelectTrigger>
+                <SelectContent>
+                  {practitioners.map((doc) => (
+                    <SelectItem key={doc.id} value={doc.id}>
+                      {doc.name} ({doc.specialty})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="appt-date">Date *</Label>
+                <Input
+                  id="appt-date"
+                  type="date"
+                  min={new Date().toISOString().split("T")[0]}
+                  value={apptForm.date}
+                  onChange={(e) =>
+                    setApptForm({ ...apptForm, date: e.target.value })
+                  }
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="appt-time">Time *</Label>
+                <Input
+                  id="appt-time"
+                  type="time"
+                  value={apptForm.time}
+                  onChange={(e) =>
+                    setApptForm({ ...apptForm, time: e.target.value })
+                  }
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="appt-type">Appointment Type</Label>
+              <Select
+                value={apptForm.appointmentType}
+                onValueChange={(value) =>
+                  setApptForm({ ...apptForm, appointmentType: value })
+                }
+              >
+                <SelectTrigger id="appt-type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="consultation">
+                    Physician Consultation
+                  </SelectItem>
+                  <SelectItem value="follow-up">Follow-up Review</SelectItem>
+                  <SelectItem value="lab-collection">
+                    Pathology Sample Collection
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="appt-reason">Reason / Symptoms *</Label>
+              <Textarea
+                id="appt-reason"
+                rows={2}
+                value={apptForm.reason}
+                onChange={(e) =>
+                  setApptForm({ ...apptForm, reason: e.target.value })
+                }
+                placeholder="Describe symptoms or reason for this visit..."
+                required
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowBookModal(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={bookingLoading}
+                className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+              >
+                {bookingLoading && (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                )}
+                Submit Appointment Request
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ReportViewerModal
+        report={viewingReport}
+        open={!!viewingReport}
+        onClose={() => setViewingReport(null)}
+      />
+
+      {paymentReport && (
         <PaymentModal
-          isOpen={showPaymentModal}
-          onClose={() => setShowPaymentModal(false)}
-          onPaymentSuccess={() => handlePaymentSuccess(selectedResult.id)}
-          testResult={selectedResult}
+          isOpen={!!paymentReport}
+          onClose={() => setPaymentReport(null)}
+          onPaymentSuccess={async () => {
+            setPaymentReport(null);
+            await loadData();
+          }}
+          testResult={paymentReport}
           amount={299}
         />
       )}
-    </div>
-  )
+    </AppShell>
+  );
 }

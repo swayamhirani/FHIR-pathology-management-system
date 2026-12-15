@@ -1,907 +1,1555 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Stethoscope, FileText, LogOut, MapPin, Send, Bell, Calendar, Eye, Plus, Trash2, Pill } from "lucide-react"
-import { toast } from "sonner"
-import { MapIntegration } from "@/components/map-integration"
+import React, { useState, useEffect, useCallback } from "react";
+import {
+  LayoutDashboard,
+  Users,
+  FileText,
+  ClipboardCheck,
+  Pill,
+  Calendar,
+  UserCircle,
+  Settings,
+  LogOut,
+  Plus,
+  Eye,
+  Stethoscope,
+  Loader2,
+  RefreshCw,
+  Trash2,
+  CheckCircle2,
+  Clock,
+  FlaskConical,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { AppShell, NavItem } from "@/components/shared/app-shell";
+import { StatCard } from "@/components/shared/stat-card";
+import { StatusBadge } from "@/components/shared/status-badge";
+import { DataTable, ColumnDef } from "@/components/shared/data-table";
+import { PatientAvatar } from "@/components/shared/patient-avatar";
+import { PatientDetailsView } from "@/components/shared/patient-details-view";
+import {
+  ReportViewerModal,
+  PrintableReportData,
+} from "@/components/shared/report-viewer-modal";
+import { MapIntegration } from "@/components/map-integration";
+import type { AuthUser } from "@/lib/contexts/auth-context";
+import {
+  getPatients,
+  getPatientRecords,
+  PatientRecord,
+  LongitudinalPatientRecords,
+} from "@/lib/api/patients";
+import {
+  getServiceRequests,
+  createServiceRequest,
+  ServiceRequest,
+} from "@/lib/api/service-requests";
+import {
+  getDiagnosticReports,
+  DiagnosticReport,
+} from "@/lib/api/diagnostic-reports";
+import {
+  getAppointments,
+  createAppointment,
+  updateAppointmentStatus,
+  Appointment,
+} from "@/lib/api/appointments";
+import { getNearbyLabs, Lab } from "@/lib/api/organizations";
+import {
+  getMedicationPrescriptions,
+  createMedicationPrescription,
+  MedicationPrescription,
+  MedicineItem,
+} from "@/lib/api/prescriptions-and-payments";
+import { apiClient } from "@/lib/api/client";
 
 interface DoctorDashboardProps {
-  user: any
-  onLogout: () => void
+  user: AuthUser;
+  onLogout: () => void;
 }
 
-interface Medicine {
-  name: string
-  dosage: string
-  frequency: string
-  duration: string
-  instructions: string
-}
+const AVAILABLE_PATHOLOGY_TESTS = [
+  "Complete Blood Count (CBC)",
+  "Lipid Profile",
+  "HbA1c",
+  "Thyroid Function Test (TSH, T3, T4)",
+  "Liver Function Test",
+  "Kidney Function Test",
+  "Vitamin D",
+  "Vitamin B12 & Folate",
+  "Iron Studies",
+  "Comprehensive Metabolic Panel",
+  "Urine Analysis",
+];
+
+const COMMON_MEDICINES = [
+  "Paracetamol",
+  "Ibuprofen",
+  "Amoxicillin",
+  "Azithromycin",
+  "Metformin",
+  "Atorvastatin",
+  "Lisinopril",
+  "Omeprazole",
+  "Levothyroxine",
+  "Amlodipine",
+  "Vitamin D3",
+  "Ferrous Sulfate",
+];
 
 export function DoctorDashboard({ user, onLogout }: DoctorDashboardProps) {
-  const [patientRequests, setPatientRequests] = useState<any[]>([])
-  const [notifications, setNotifications] = useState<any[]>([])
-  const [selectedPatient, setSelectedPatient] = useState<any>(null)
-  const [showPrescriptionForm, setShowPrescriptionForm] = useState(false)
-  const [showLabSelection, setShowLabSelection] = useState(false)
-  const [showFollowUpForm, setShowFollowUpForm] = useState(false)
-  const [showMedicineForm, setShowMedicineForm] = useState(false)
-  const [selectedTests, setSelectedTests] = useState<string[]>([])
-  const [clinicalReasoning, setClinicalReasoning] = useState("")
-  const [selectedLab, setSelectedLab] = useState<any>(null)
-  const [selectedResult, setSelectedResult] = useState<any>(null)
-  const [medicines, setMedicines] = useState<Medicine[]>([])
-  const [currentMedicine, setCurrentMedicine] = useState<Medicine>({
+  const [activeTab, setActiveTab] = useState("dashboard");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [patients, setPatients] = useState<PatientRecord[]>([]);
+  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
+  const [reports, setReports] = useState<DiagnosticReport[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [prescriptions, setPrescriptions] = useState<MedicationPrescription[]>(
+    []
+  );
+  const [labs, setLabs] = useState<Lab[]>([]);
+
+  // Dedicated Patient Details View
+  const [selectedPatientRecords, setSelectedPatientRecords] =
+    useState<LongitudinalPatientRecords | null>(null);
+  const [loadingPatientDetails, setLoadingPatientDetails] = useState(false);
+
+  // Create ServiceRequest Modal
+  const [showOrderModal, setShowOrderModal] = useState(false);
+  const [orderStep, setOrderStep] = useState<1 | 2>(1);
+  const [orderSubmitting, setOrderSubmitting] = useState(false);
+  const [orderForm, setOrderForm] = useState({
+    patientId: "",
+    tests: [] as string[],
+    priority: "routine",
+    clinicalReasoning: "",
+    notes: "",
+    selectedLab: null as Lab | null,
+  });
+
+  // Report viewer
+  const [viewingReport, setViewingReport] =
+    useState<PrintableReportData | null>(null);
+
+  // Prescribe Medication Modal
+  const [showRxModal, setShowRxModal] = useState(false);
+  const [rxPatient, setRxPatient] = useState<{
+    patientId: string;
+    patientName: string;
+    reportId?: string;
+    testName?: string;
+  } | null>(null);
+  const [rxMedicines, setRxMedicines] = useState<MedicineItem[]>([]);
+  const [rxDraft, setRxDraft] = useState<MedicineItem>({
     name: "",
     dosage: "",
-    frequency: "",
-    duration: "",
+    frequency: "Once daily",
+    duration: "7 days",
     instructions: "",
-  })
+  });
+  const [rxNotes, setRxNotes] = useState("");
+  const [rxSubmitting, setRxSubmitting] = useState(false);
 
-  // Follow-up form state
-  const [followUpData, setFollowUpData] = useState({
+  // Follow-up Appointment Modal
+  const [showFollowUpModal, setShowFollowUpModal] = useState(false);
+  const [followUpTarget, setFollowUpTarget] = useState<{
+    patientId: string;
+    patientName: string;
+  } | null>(null);
+  const [followUpForm, setFollowUpForm] = useState({
+    date: "",
+    time: "10:30",
     reason: "",
-    appointmentDate: "",
-    appointmentTime: "",
-    instructions: "",
-    location: "",
-    duration: "30 minutes",
-  })
+    notes: "",
+  });
+  const [followUpSubmitting, setFollowUpSubmitting] = useState(false);
 
-  const availableTests = [
-    "Complete Blood Count (CBC)",
-    "Lipid Profile",
-    "HbA1c",
-    "Thyroid Function Test (TSH, T3, T4)",
-    "Liver Function Test",
-    "Kidney Function Test",
-    "Vitamin D",
-    "Vitamin B12 & Folate",
-    "Iron Studies",
-    "Comprehensive Metabolic Panel",
-    "Urine Analysis",
-    "ECG",
-    "Chest X-Ray",
-  ]
+  // Password settings
+  const [pwdForm, setPwdForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [changingPwd, setChangingPwd] = useState(false);
 
-  const commonMedicines = [
-    "Paracetamol",
-    "Ibuprofen",
-    "Aspirin",
-    "Amoxicillin",
-    "Azithromycin",
-    "Metformin",
-    "Atorvastatin",
-    "Lisinopril",
-    "Omeprazole",
-    "Levothyroxine",
-    "Amlodipine",
-    "Simvastatin",
-    "Losartan",
-    "Gabapentin",
-    "Sertraline",
-  ]
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [patList, srList, repList, apptList, rxList, labList] =
+        await Promise.all([
+          getPatients(),
+          getServiceRequests(),
+          getDiagnosticReports(),
+          getAppointments(),
+          getMedicationPrescriptions(),
+          getNearbyLabs(),
+        ]);
+      setPatients(patList);
+      setServiceRequests(srList);
+      setReports(repList);
+      setAppointments(apptList);
+      setPrescriptions(rxList);
+      setLabs(labList);
+
+      if (patList.length > 0 && !orderForm.patientId) {
+        setOrderForm((prev) => ({ ...prev, patientId: patList[0].id }));
+      }
+      if (labList.length > 0 && !orderForm.selectedLab) {
+        setOrderForm((prev) => ({ ...prev, selectedLab: labList[0] }));
+      }
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to load clinical workspace data."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [orderForm.patientId, orderForm.selectedLab]);
 
   useEffect(() => {
-    // Load patient requests for this doctor
-    const allRequests = JSON.parse(localStorage.getItem("doctorRequests") || "[]")
-    const doctorRequests = allRequests.filter((r: any) => r.doctorId === user.id)
-    setPatientRequests(doctorRequests)
+    loadData();
+  }, [loadData]);
 
-    // Load notifications for this doctor
-    const allNotifications = JSON.parse(localStorage.getItem("doctorNotifications") || "[]")
-    const doctorNotifications = allNotifications.filter((n: any) => n.doctorId === user.id)
-    setNotifications(doctorNotifications)
-  }, [user.id])
-
-  const handlePrescribeTests = () => {
-    if (selectedTests.length === 0) {
-      toast.error("Please select at least one test")
-      return
+  const openPatientDetails = async (patientId: string) => {
+    setLoadingPatientDetails(true);
+    try {
+      const data = await getPatientRecords(patientId);
+      setSelectedPatientRecords(data);
+      setActiveTab("patients");
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Unable to load patient records."
+      );
+    } finally {
+      setLoadingPatientDetails(false);
     }
-    if (!clinicalReasoning.trim()) {
-      toast.error("Please provide clinical reasoning")
-      return
+  };
+
+  const openOrderModalForPatient = (patient: PatientRecord) => {
+    setOrderForm({
+      patientId: patient.id,
+      tests: [],
+      priority: patient.severity === "severe" ? "urgent" : "routine",
+      clinicalReasoning: patient.complaint || "",
+      notes: "",
+      selectedLab: labs[0] || null,
+    });
+    setOrderStep(1);
+    setShowOrderModal(true);
+  };
+
+  const handleSubmitOrder = async () => {
+    if (!orderForm.patientId) {
+      toast.error("Please select a patient.");
+      return;
     }
-    setShowLabSelection(true)
-  }
-
-  const handleLabSelect = (lab: any) => {
-    setSelectedLab(lab)
-  }
-
-  const handleSendToLab = () => {
-    if (!selectedLab) {
-      toast.error("Please select a lab")
-      return
+    if (orderForm.tests.length === 0) {
+      toast.error("Select at least one pathology test.");
+      return;
     }
-
-    // Create prescription record
-    const prescription = {
-      id: `prescription-${Date.now()}`,
-      patientId: selectedPatient.patientId,
-      patientName: selectedPatient.patientName,
-      doctorId: user.id,
-      doctorName: user.name,
-      tests: selectedTests,
-      clinicalReasoning,
-      originalComplaint: selectedPatient.complaint,
-      selectedLab,
-      status: "pending",
-      date: new Date().toISOString(),
-      priority: selectedPatient.severity === "severe" ? "urgent" : "routine",
+    if (!orderForm.clinicalReasoning.trim()) {
+      toast.error("Please provide clinical reasoning for the order.");
+      return;
     }
-
-    // Save prescription
-    const existingPrescriptions = JSON.parse(localStorage.getItem("prescriptions") || "[]")
-    existingPrescriptions.push(prescription)
-    localStorage.setItem("prescriptions", JSON.stringify(existingPrescriptions))
-
-    // Create lab request
-    const labRequest = {
-      id: `lab-request-${Date.now()}`,
-      prescriptionId: prescription.id,
-      patientId: selectedPatient.patientId,
-      patientName: selectedPatient.patientName,
-      doctorId: user.id,
-      doctorName: user.name,
-      labId: selectedLab.id,
-      labName: selectedLab.name,
-      tests: selectedTests,
-      clinicalReasoning,
-      originalComplaint: selectedPatient.complaint,
-      status: "pending",
-      requestDate: new Date().toISOString(),
-      priority: prescription.priority,
+    if (!orderForm.selectedLab) {
+      toast.error("Please select a target pathology laboratory.");
+      return;
     }
 
-    // Save lab request
-    const existingLabRequests = JSON.parse(localStorage.getItem("labRequests") || "[]")
-    existingLabRequests.push(labRequest)
-    localStorage.setItem("labRequests", JSON.stringify(existingLabRequests))
-
-    // Update patient request status
-    const updatedRequests = patientRequests.map((req) =>
-      req.id === selectedPatient.id ? { ...req, status: "processed" } : req,
-    )
-    setPatientRequests(updatedRequests)
-
-    // Update in localStorage
-    const allRequests = JSON.parse(localStorage.getItem("doctorRequests") || "[]")
-    const updatedAllRequests = allRequests.map((req: any) =>
-      req.id === selectedPatient.id ? { ...req, status: "processed" } : req,
-    )
-    localStorage.setItem("doctorRequests", JSON.stringify(updatedAllRequests))
-
-    toast.success(`Test request sent to ${selectedLab.name}`)
-
-    // Reset form
-    setShowPrescriptionForm(false)
-    setShowLabSelection(false)
-    setSelectedPatient(null)
-    setSelectedTests([])
-    setClinicalReasoning("")
-    setSelectedLab(null)
-  }
-
-  const handleAddMedicine = () => {
-    if (!currentMedicine.name || !currentMedicine.dosage || !currentMedicine.frequency || !currentMedicine.duration) {
-      toast.error("Please fill in all required medicine fields")
-      return
+    setOrderSubmitting(true);
+    try {
+      const targetPatient = patients.find((p) => p.id === orderForm.patientId);
+      await createServiceRequest({
+        patientId: orderForm.patientId,
+        practitionerId: user.practitionerId || user.fhirId,
+        labId: orderForm.selectedLab.id,
+        tests: orderForm.tests,
+        priority: orderForm.priority,
+        clinicalReasoning: orderForm.clinicalReasoning.trim(),
+        notes: orderForm.notes.trim() || undefined,
+        originalComplaint: targetPatient?.complaint || undefined,
+      });
+      toast.success(
+        `Pathology ServiceRequest sent to ${orderForm.selectedLab.name}.`
+      );
+      setShowOrderModal(false);
+      setOrderForm((prev) => ({
+        ...prev,
+        tests: [],
+        clinicalReasoning: "",
+        notes: "",
+      }));
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to submit test order."
+      );
+    } finally {
+      setOrderSubmitting(false);
     }
+  };
 
-    setMedicines([...medicines, currentMedicine])
-    setCurrentMedicine({
+  const handleAddMedicineToDraft = () => {
+    if (!rxDraft.name || !rxDraft.dosage.trim()) {
+      toast.error("Specify both medicine name and dosage.");
+      return;
+    }
+    setRxMedicines((prev) => [...prev, rxDraft]);
+    setRxDraft({
       name: "",
       dosage: "",
-      frequency: "",
-      duration: "",
+      frequency: "Once daily",
+      duration: "7 days",
       instructions: "",
-    })
-  }
+    });
+  };
 
-  const handleRemoveMedicine = (index: number) => {
-    setMedicines(medicines.filter((_, i) => i !== index))
-  }
-
-  const handlePrescribeMedicines = () => {
-    if (medicines.length === 0) {
-      toast.error("Please add at least one medicine")
-      return
+  const handleSubmitPrescription = async () => {
+    if (!rxPatient || rxMedicines.length === 0) {
+      toast.error("Add at least one medication to prescribe.");
+      return;
     }
-
-    // Get patient info from the result
-    const allResults = JSON.parse(localStorage.getItem("testResults") || "[]")
-    const result = allResults.find((r: any) => r.id === selectedResult.resultId)
-
-    const medicinePrescription = {
-      id: `medicine-prescription-${Date.now()}`,
-      patientId: result?.patientId,
-      patientName: result?.patientName,
-      doctorId: user.id,
-      doctorName: user.name,
-      resultId: selectedResult.resultId,
-      testName: selectedResult.testName,
-      medicines: medicines,
-      prescriptionDate: new Date().toISOString(),
-      status: "active",
-      followUpRequired: followUpData.reason ? true : false,
+    setRxSubmitting(true);
+    try {
+      await createMedicationPrescription({
+        patientId: rxPatient.patientId,
+        practitionerId: user.practitionerId || user.fhirId,
+        diagnosticReportId: rxPatient.reportId,
+        testName: rxPatient.testName,
+        medicines: rxMedicines,
+        notes: rxNotes.trim() || undefined,
+      });
+      toast.success(`Medication prescription issued for ${rxPatient.patientName}.`);
+      setShowRxModal(false);
+      setRxMedicines([]);
+      setRxNotes("");
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save prescription."
+      );
+    } finally {
+      setRxSubmitting(false);
     }
+  };
 
-    // Save medicine prescription
-    const existingMedicinePrescriptions = JSON.parse(localStorage.getItem("medicinePrescriptions") || "[]")
-    existingMedicinePrescriptions.push(medicinePrescription)
-    localStorage.setItem("medicinePrescriptions", JSON.stringify(existingMedicinePrescriptions))
-
-    toast.success(`Medicine prescription created for ${result?.patientName}`)
-
-    // Reset form
-    setShowMedicineForm(false)
-    setMedicines([])
-    setCurrentMedicine({
-      name: "",
-      dosage: "",
-      frequency: "",
-      duration: "",
-      instructions: "",
-    })
-  }
-
-  const handleScheduleFollowUp = () => {
-    if (!followUpData.reason.trim() || !followUpData.appointmentDate || !followUpData.appointmentTime) {
-      toast.error("Please fill in all required fields")
-      return
+  const handleCreateFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!followUpTarget || !followUpForm.date || !followUpForm.reason.trim()) {
+      toast.error("Provide appointment date and reason.");
+      return;
     }
-
-    // Get patient info from the result
-    const allResults = JSON.parse(localStorage.getItem("testResults") || "[]")
-    const result = allResults.find((r: any) => r.id === selectedResult.resultId)
-
-    const followUp = {
-      id: `followup-${Date.now()}`,
-      patientId: result?.patientId,
-      patientName: result?.patientName,
-      doctorId: user.id,
-      doctorName: user.name,
-      resultId: selectedResult.resultId,
-      testName: selectedResult.testName,
-      reason: followUpData.reason,
-      appointmentDate: followUpData.appointmentDate,
-      appointmentTime: followUpData.appointmentTime,
-      instructions: followUpData.instructions,
-      location: followUpData.location || user.location || "Doctor's Office",
-      duration: followUpData.duration,
-      status: "scheduled",
-      createdDate: new Date().toISOString(),
+    setFollowUpSubmitting(true);
+    try {
+      const startIso = new Date(
+        `${followUpForm.date}T${followUpForm.time}:00`
+      ).toISOString();
+      await createAppointment({
+        patientId: followUpTarget.patientId,
+        practitionerId: user.practitionerId || user.fhirId,
+        startTime: startIso,
+        appointmentType: "follow-up",
+        reason: followUpForm.reason.trim(),
+        notes: followUpForm.notes.trim() || undefined,
+      });
+      toast.success(`Follow-up scheduled for ${followUpTarget.patientName}.`);
+      setShowFollowUpModal(false);
+      setFollowUpForm({ date: "", time: "10:30", reason: "", notes: "" });
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to schedule follow-up."
+      );
+    } finally {
+      setFollowUpSubmitting(false);
     }
+  };
 
-    // Save follow-up
-    const existingFollowUps = JSON.parse(localStorage.getItem("followUps") || "[]")
-    existingFollowUps.push(followUp)
-    localStorage.setItem("followUps", JSON.stringify(existingFollowUps))
-
-    // Mark notification as read
-    const updatedNotifications = notifications.map((n) => (n.id === selectedResult.id ? { ...n, status: "read" } : n))
-    setNotifications(updatedNotifications)
-
-    // Update in localStorage
-    const allNotifications = JSON.parse(localStorage.getItem("doctorNotifications") || "[]")
-    const updatedAllNotifications = allNotifications.map((n: any) =>
-      n.id === selectedResult.id ? { ...n, status: "read" } : n,
-    )
-    localStorage.setItem("doctorNotifications", JSON.stringify(updatedAllNotifications))
-
-    toast.success(`Follow-up scheduled for ${result?.patientName}`)
-
-    // Reset form
-    setShowFollowUpForm(false)
-    setSelectedResult(null)
-    setFollowUpData({
-      reason: "",
-      appointmentDate: "",
-      appointmentTime: "",
-      instructions: "",
-      location: "",
-      duration: "30 minutes",
-    })
-  }
-
-  const viewTestResult = (notification: any) => {
-    // Get the actual test result
-    const allResults = JSON.parse(localStorage.getItem("testResults") || "[]")
-    const result = allResults.find((r: any) => r.id === notification.resultId)
-
-    if (result) {
-      // Show detailed result in modal or new window
-      const reportWindow = window.open("", "_blank", "width=800,height=600")
-      if (reportWindow) {
-        reportWindow.document.write(`
-          <html>
-            <head>
-              <title>Test Result - ${result.testName}</title>
-              <style>
-                body { font-family: Arial, sans-serif; margin: 20px; line-height: 1.6; }
-                .header { border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
-                .section { margin-bottom: 20px; }
-                .label { font-weight: bold; color: #333; }
-                .results { background: #f5f5f5; padding: 15px; border-radius: 5px; }
-                .interpretation { background: #e8f4fd; padding: 15px; border-radius: 5px; border-left: 4px solid #2196F3; }
-              </style>
-            </head>
-            <body>
-              <div class="header">
-                <h1>TEST RESULT REVIEW</h1>
-                <p><span class="label">Lab:</span> ${result.labName}</p>
-                <p><span class="label">Date:</span> ${new Date(result.date).toLocaleDateString()}</p>
-              </div>
-              
-              <div class="section">
-                <h2>Patient Information</h2>
-                <p><span class="label">Name:</span> ${result.patientName}</p>
-                <p><span class="label">Patient ID:</span> ${result.patientId}</p>
-              </div>
-              
-              <div class="section">
-                <h2>Test: ${result.testName}</h2>
-              </div>
-              
-              <div class="section">
-                <h3>Results:</h3>
-                <div class="results">
-                  <pre>${result.results}</pre>
-                </div>
-              </div>
-              
-              <div class="section">
-                <h3>Clinical Interpretation:</h3>
-                <div class="interpretation">
-                  ${result.interpretation}
-                </div>
-              </div>
-              
-              ${
-                result.additionalNotes
-                  ? `
-              <div class="section">
-                <h3>Additional Notes:</h3>
-                <p>${result.additionalNotes}</p>
-              </div>
-              `
-                  : ""
-              }
-              
-              <div class="section" style="margin-top: 40px; border-top: 1px solid #ccc; padding-top: 20px;">
-                <p><small>Report generated on: ${new Date().toLocaleString()}</small></p>
-              </div>
-            </body>
-          </html>
-        `)
-        reportWindow.document.close()
-      }
+  const handleAppointmentDecision = async (id: string, status: string) => {
+    try {
+      await updateAppointmentStatus(id, status);
+      toast.success(`Appointment marked as ${status}.`);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update appointment."
+      );
     }
-  }
+  };
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-green-50 via-blue-50 to-purple-50">
-      {/* Enhanced Header */}
-      <div className="bg-white shadow-lg border-b border-green-200">
-        <div className="container mx-auto px-4 py-6">
-          <div className="flex justify-between items-center">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-gradient-to-r from-green-500 to-blue-600 rounded-full flex items-center justify-center shadow-lg">
-                <Stethoscope className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-gray-800">Doctor Dashboard</h1>
-                <p className="text-green-600 font-medium">Welcome, {user.name}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200 px-3 py-1">
-                Doctor ID: {user.fhirId}
-              </Badge>
-              {notifications.filter((n) => n.status === "unread").length > 0 && (
-                <Badge className="bg-red-500 text-white shadow-lg animate-pulse">
-                  <Bell className="w-3 h-3 mr-1" />
-                  {notifications.filter((n) => n.status === "unread").length} New
-                </Badge>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onLogout}
-                className="hover:bg-red-50 hover:text-red-600 hover:border-red-200"
-              >
-                <LogOut className="w-4 h-4 mr-2" />
-                Logout
-              </Button>
-            </div>
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !pwdForm.currentPassword ||
+      !pwdForm.newPassword ||
+      pwdForm.newPassword !== pwdForm.confirmPassword
+    ) {
+      toast.error("Verify current and matching new password.");
+      return;
+    }
+    setChangingPwd(true);
+    try {
+      await apiClient("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: pwdForm.currentPassword,
+          newPassword: pwdForm.newPassword,
+        }),
+      });
+      toast.success("Password updated.");
+      setPwdForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Password update failed."
+      );
+    } finally {
+      setChangingPwd(false);
+    }
+  };
+
+  const todayDateStr = new Date().toISOString().split("T")[0];
+  const todaysAppointments = appointments.filter(
+    (a) => a.startTime && a.startTime.startsWith(todayDateStr)
+  );
+  const pendingRequests = serviceRequests.filter(
+    (r) => r.status === "pending" || r.status === "accepted" || r.status === "in-progress"
+  );
+
+  const navItems: NavItem[] = [
+    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "patients", label: "Patients", icon: Users, badge: patients.length },
+    {
+      id: "service-requests",
+      label: "Service Requests",
+      icon: FileText,
+      badge: pendingRequests.length,
+    },
+    {
+      id: "diagnostic-reports",
+      label: "Diagnostic Reports",
+      icon: ClipboardCheck,
+      badge: reports.length,
+    },
+    { id: "prescriptions", label: "Prescriptions", icon: Pill },
+    {
+      id: "appointments",
+      label: "Appointments",
+      icon: Calendar,
+      badge: appointments.filter((a) => a.status === "booked").length,
+    },
+    { id: "profile", label: "Profile", icon: UserCircle },
+    { id: "settings", label: "Settings", icon: Settings },
+    { id: "logout", label: "Logout", icon: LogOut },
+  ];
+
+  const toPrintable = (r: DiagnosticReport): PrintableReportData => ({
+    id: r.id,
+    fhirId: r.fhirId,
+    testName: r.testName,
+    patientName: r.patientName,
+    patientFhirId: r.patientFhirId,
+    labName: r.labName,
+    doctorName: r.doctorName || user.name,
+    date: r.date,
+    status: r.status,
+    results: r.results,
+    interpretation: r.interpretation,
+    additionalNotes: r.additionalNotes,
+    observations: r.observations?.map((o) => ({
+      id: o.id,
+      testName: o.testName,
+      testCode: o.testCode,
+      value: o.value,
+      unit: o.unit,
+      referenceRange: o.referenceRange || undefined,
+      interpretation: o.interpretation,
+    })),
+  });
+
+  const patientColumns: ColumnDef<PatientRecord>[] = [
+    {
+      key: "name",
+      header: "Patient",
+      sortable: true,
+      sortValue: (p) => `${p.firstName} ${p.lastName}`,
+      render: (p) => (
+        <div className="flex items-center gap-3">
+          <PatientAvatar name={`${p.firstName} ${p.lastName}`} size="sm" />
+          <div>
+            <p className="font-semibold text-[#172B4D]">
+              {p.firstName} {p.lastName}
+            </p>
+            <p className="text-xs font-mono text-[#64748B]">{p.fhirId}</p>
           </div>
         </div>
-      </div>
+      ),
+    },
+    {
+      key: "complaint",
+      header: "Chief Complaint",
+      render: (p) => (
+        <span className="text-xs text-[#172B4D] line-clamp-2 max-w-xs">
+          {p.complaint || "No intake complaint"}
+        </span>
+      ),
+    },
+    {
+      key: "severity",
+      header: "Severity",
+      render: (p) =>
+        p.severity ? (
+          <StatusBadge status={p.severity} />
+        ) : (
+          <span className="text-xs text-[#64748B]">—</span>
+        ),
+    },
+    {
+      key: "contact",
+      header: "Contact",
+      render: (p) => (
+        <div className="text-xs text-[#64748B]">
+          <p>{p.email || "—"}</p>
+          <p>{p.phone || ""}</p>
+        </div>
+      ),
+    },
+    {
+      key: "actions",
+      header: "Clinical Actions",
+      render: (p) => (
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs"
+            onClick={(e) => {
+              e.stopPropagation();
+              openPatientDetails(p.id);
+            }}
+          >
+            <Eye className="h-3.5 w-3.5 mr-1" />
+            Records
+          </Button>
+          <Button
+            size="sm"
+            className="h-8 text-xs bg-[#12345B] hover:bg-[#0E2947] text-white"
+            onClick={(e) => {
+              e.stopPropagation();
+              openOrderModalForPatient(p);
+            }}
+          >
+            <FlaskConical className="h-3.5 w-3.5 mr-1" />
+            Order Test
+          </Button>
+        </div>
+      ),
+    },
+  ];
 
-      <div className="container mx-auto px-4 py-8">
-        <Tabs defaultValue="requests" className="space-y-8">
-          <TabsList className="grid w-full grid-cols-5 bg-white shadow-lg rounded-xl p-2">
-            <TabsTrigger
-              value="requests"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-green-500 data-[state=active]:to-blue-600 data-[state=active]:text-white"
-            >
-              Patient Requests
-            </TabsTrigger>
-            <TabsTrigger
-              value="results"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-green-500 data-[state=active]:to-blue-600 data-[state=active]:text-white"
-            >
-              Test Results
-            </TabsTrigger>
-            <TabsTrigger
-              value="labs"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-green-500 data-[state=active]:to-blue-600 data-[state=active]:text-white"
-            >
-              Find Labs
-            </TabsTrigger>
-            <TabsTrigger
-              value="prescriptions"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-green-500 data-[state=active]:to-blue-600 data-[state=active]:text-white"
-            >
-              Prescriptions
-            </TabsTrigger>
-            <TabsTrigger
-              value="reports"
-              className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-green-500 data-[state=active]:to-blue-600 data-[state=active]:text-white"
-            >
-              Reports
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="requests" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-3xl font-bold text-gray-800">Patient Requests</h2>
-              <Badge variant="outline" className="bg-yellow-50 text-yellow-700 border-yellow-200 px-3 py-1">
-                {patientRequests.filter((r) => r.status === "pending").length} Pending
-              </Badge>
-            </div>
-
-            {patientRequests.length === 0 ? (
-              <Card className="shadow-xl border-0 bg-gradient-to-r from-blue-50 to-purple-50">
-                <CardContent className="pt-8">
-                  <div className="text-center py-12">
-                    <FileText className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                    <p className="text-xl text-gray-600 mb-2">No patient requests yet</p>
-                    <p className="text-gray-500">New patient requests will appear here</p>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-6">
-                {patientRequests.map((request) => (
-                  <Card key={request.id} className="hover:shadow-2xl transition-all duration-300 border-0 bg-white">
-                    <CardHeader className="bg-gradient-to-r from-blue-50 to-purple-50 rounded-t-lg">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <CardTitle className="text-xl text-gray-800">{request.patientName}</CardTitle>
-                          <CardDescription className="text-gray-600">
-                            Request received: {new Date(request.requestDate).toLocaleDateString()}
-                          </CardDescription>
-                        </div>
-                        <div className="flex gap-2">
-                          <Badge
-                            variant="outline"
-                            className={
-                              request.severity === "severe"
-                                ? "border-red-300 text-red-700 bg-red-50"
-                                : request.severity === "moderate"
-                                  ? "border-yellow-300 text-yellow-700 bg-yellow-50"
-                                  : "border-green-300 text-green-700 bg-green-50"
-                            }
-                          >
-                            {request.severity} severity
-                          </Badge>
-                          <Badge
-                            variant={request.status === "processed" ? "default" : "secondary"}
-                            className={request.status === "processed" ? "bg-green-500" : ""}
-                          >
-                            {request.status}
-                          </Badge>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="p-6">
-                      <div className="space-y-4">
-                        {/* Patient Complaint */}
-                        <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-4 rounded-lg border-l-4 border-blue-500">
-                          <h5 className="font-semibold text-blue-800 mb-2">Patient's Chief Complaint:</h5>
-                          <p className="text-blue-700">{request.complaint}</p>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <span className="text-sm text-blue-600 bg-blue-200 px-2 py-1 rounded">
-                              Duration: {request.duration}
-                            </span>
-                            {request.symptoms && request.symptoms.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1">
-                                {request.symptoms.map((symptom: string, index: number) => (
-                                  <Badge key={index} variant="outline" className="text-xs bg-blue-100 border-blue-200">
-                                    {symptom}
-                                  </Badge>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex gap-3">
-                          {request.status === "pending" ? (
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                setSelectedPatient(request)
-                                setShowPrescriptionForm(true)
-                              }}
-                              className="bg-gradient-to-r from-green-500 to-blue-600 hover:from-green-600 hover:to-blue-700 text-white shadow-lg"
-                            >
-                              <FileText className="w-4 h-4 mr-2" />
-                              Prescribe Tests
-                            </Button>
-                          ) : (
-                            <Badge className="bg-green-100 text-green-800 px-3 py-1">Tests Prescribed</Badge>
-                          )}
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
+  return (
+    <AppShell
+      roleLabel="Doctor Interface"
+      roleAccent="doctor"
+      userName={user.name}
+      userEmail={user.email}
+      fhirId={user.fhirId}
+      navItems={navItems}
+      activeTab={activeTab}
+      onTabChange={(tab) => {
+        setSelectedPatientRecords(null);
+        setActiveTab(tab);
+      }}
+      onLogout={onLogout}
+      headerActions={
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={loadData}
+            disabled={loading}
+            className="border-[#E5EAF1]"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`}
+            />
+            Refresh
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setOrderStep(1);
+              setShowOrderModal(true);
+            }}
+            className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+          >
+            <Plus className="h-3.5 w-3.5 mr-1.5" />
+            Order Pathology Test
+          </Button>
+        </div>
+      }
+    >
+      {/* DASHBOARD */}
+      {activeTab === "dashboard" && (
+        <div className="space-y-6">
+          <Card className="border-[#E5EAF1] bg-white shadow-xs">
+            <CardContent className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#16A36A]">
+                  Clinical Care Workspace
+                </p>
+                <h2 className="text-2xl font-bold text-[#12345B]">
+                  Welcome, {user.name}
+                </h2>
+                <p className="text-sm text-[#64748B]">
+                  Manage patient consultations, order HL7 FHIR pathology
+                  ServiceRequests, and review DiagnosticReports.
+                </p>
               </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="results" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-3xl font-bold text-gray-800">Test Results & Notifications</h2>
-              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 px-3 py-1">
-                {notifications.filter((n) => n.status === "unread").length} Unread
-              </Badge>
-            </div>
-
-            {notifications.length === 0 ? (
-              <Card className="shadow-xl border-0 bg-gradient-to-r from-green-50 to-blue-50">
-                <CardContent className="pt-8">
-                  <div className="text-center py-12">
-                    <Bell className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                    <p className="text-xl text-gray-600 mb-2">No test result notifications yet</p>
-                    <p className="text-gray-500">Test results will appear here when available</p>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid gap-6">
-                {notifications.map((notification) => (
-                  <Card
-                    key={notification.id}
-                    className="hover:shadow-2xl transition-all duration-300 border-0 bg-white"
-                  >
-                    <CardHeader className="bg-gradient-to-r from-green-50 to-blue-50 rounded-t-lg">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <CardTitle className="text-xl flex items-center gap-3">
-                            <Bell className="w-6 h-6 text-blue-600" />
-                            {notification.patientName} - {notification.testName}
-                          </CardTitle>
-                          <CardDescription className="text-gray-600">
-                            Results from {notification.labName} • {new Date(notification.date).toLocaleDateString()}
-                          </CardDescription>
-                        </div>
-                        <div className="flex gap-2">
-                          <Badge
-                            variant={notification.status === "unread" ? "default" : "secondary"}
-                            className={notification.status === "unread" ? "bg-blue-500 text-white" : ""}
-                          >
-                            {notification.status}
-                          </Badge>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="p-6">
-                      <div className="space-y-4">
-                        <div className="bg-gradient-to-r from-green-50 to-green-100 p-4 rounded-lg border-l-4 border-green-500">
-                          <h5 className="font-semibold text-green-800 mb-2">Test Results Available:</h5>
-                          <p className="text-green-700">{notification.message}</p>
-                        </div>
-
-                        <div className="flex gap-3">
-                          <Button
-                            size="sm"
-                            onClick={() => viewTestResult(notification)}
-                            className="bg-blue-600 hover:bg-blue-700"
-                          >
-                            <Eye className="w-4 h-4 mr-2" />
-                            View Results
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setSelectedResult(notification)
-                              setShowFollowUpForm(true)
-                            }}
-                            className="hover:bg-purple-50 hover:border-purple-200"
-                          >
-                            <Calendar className="w-4 h-4 mr-2" />
-                            Schedule Follow-up
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setSelectedResult(notification)
-                              setShowMedicineForm(true)
-                            }}
-                            className="hover:bg-green-50 hover:border-green-200"
-                          >
-                            <Pill className="w-4 h-4 mr-2" />
-                            Prescribe Medicine
-                          </Button>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="labs" className="space-y-6">
-            <div className="flex items-center gap-3 mb-6">
-              <MapPin className="w-8 h-8 text-green-600" />
-              <h2 className="text-3xl font-bold text-gray-800">Find Pathology Labs for Patients</h2>
-            </div>
-            <div className="bg-white rounded-xl shadow-xl p-6">
-              <MapIntegration onLabSelect={handleLabSelect} showLabSelection={true} />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="prescriptions" className="space-y-6">
-            <h2 className="text-3xl font-bold text-gray-800">Recent Prescriptions</h2>
-            <Card className="shadow-xl border-0 bg-gradient-to-r from-purple-50 to-pink-50">
-              <CardContent className="pt-8">
-                <div className="text-center py-12">
-                  <FileText className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                  <p className="text-xl text-gray-600">Prescription history will appear here</p>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="reports" className="space-y-6">
-            <h2 className="text-3xl font-bold text-gray-800">Patient Reports</h2>
-            <Card className="shadow-xl border-0 bg-gradient-to-r from-indigo-50 to-cyan-50">
-              <CardContent className="pt-8">
-                <div className="text-center py-12">
-                  <FileText className="w-16 h-16 text-gray-400 mx-auto mb-6" />
-                  <p className="text-xl text-gray-600">Patient reports will appear here</p>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
-      </div>
-
-      {/* Medicine Prescription Form Modal */}
-      {showMedicineForm && selectedResult && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-2xl">
-            <CardHeader className="bg-gradient-to-r from-green-500 to-blue-600 text-white rounded-t-lg">
-              <CardTitle className="flex items-center gap-2">
-                <Pill className="w-6 h-6" />
-                Prescribe Medicines
-              </CardTitle>
-              <CardDescription className="text-green-100">
-                Prescribe medicines for {selectedResult.patientName}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-6 space-y-6">
-              <div className="bg-blue-50 p-4 rounded-lg border-l-4 border-blue-500">
-                <h5 className="font-semibold text-blue-800 mb-2">Test Results Summary:</h5>
-                <p className="text-blue-700">{selectedResult.testName} results are available for review</p>
-              </div>
-
-              {/* Add Medicine Form */}
-              <div className="bg-gray-50 p-4 rounded-lg">
-                <h4 className="font-semibold mb-4">Add Medicine</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <Label htmlFor="medicine-name">Medicine Name *</Label>
-                    <Select onValueChange={(value) => setCurrentMedicine({ ...currentMedicine, name: value })}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select medicine" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {commonMedicines.map((medicine) => (
-                          <SelectItem key={medicine} value={medicine}>
-                            {medicine}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label htmlFor="dosage">Dosage *</Label>
-                    <Input
-                      id="dosage"
-                      value={currentMedicine.dosage}
-                      onChange={(e) => setCurrentMedicine({ ...currentMedicine, dosage: e.target.value })}
-                      placeholder="e.g., 500mg, 1 tablet"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="frequency">Frequency *</Label>
-                    <Select onValueChange={(value) => setCurrentMedicine({ ...currentMedicine, frequency: value })}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select frequency" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Once daily">Once daily</SelectItem>
-                        <SelectItem value="Twice daily">Twice daily</SelectItem>
-                        <SelectItem value="Three times daily">Three times daily</SelectItem>
-                        <SelectItem value="Four times daily">Four times daily</SelectItem>
-                        <SelectItem value="As needed">As needed</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label htmlFor="duration">Duration *</Label>
-                    <Select onValueChange={(value) => setCurrentMedicine({ ...currentMedicine, duration: value })}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select duration" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="3 days">3 days</SelectItem>
-                        <SelectItem value="5 days">5 days</SelectItem>
-                        <SelectItem value="7 days">7 days</SelectItem>
-                        <SelectItem value="10 days">10 days</SelectItem>
-                        <SelectItem value="14 days">14 days</SelectItem>
-                        <SelectItem value="1 month">1 month</SelectItem>
-                        <SelectItem value="3 months">3 months</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-                <div className="mt-4">
-                  <Label htmlFor="instructions">Instructions</Label>
-                  <Textarea
-                    id="instructions"
-                    value={currentMedicine.instructions}
-                    onChange={(e) => setCurrentMedicine({ ...currentMedicine, instructions: e.target.value })}
-                    placeholder="Special instructions (e.g., take with food, before meals, etc.)"
-                    rows={2}
-                  />
-                </div>
-                <Button onClick={handleAddMedicine} className="mt-4 bg-green-600 hover:bg-green-700">
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add Medicine
-                </Button>
-              </div>
-
-              {/* Medicine List */}
-              {medicines.length > 0 && (
-                <div>
-                  <h4 className="font-semibold mb-4">Prescribed Medicines</h4>
-                  <div className="space-y-3">
-                    {medicines.map((medicine, index) => (
-                      <div
-                        key={index}
-                        className="bg-white p-4 rounded-lg border border-gray-200 flex justify-between items-start"
-                      >
-                        <div className="flex-1">
-                          <h5 className="font-medium text-gray-800">{medicine.name}</h5>
-                          <p className="text-sm text-gray-600">
-                            {medicine.dosage} • {medicine.frequency} • {medicine.duration}
-                          </p>
-                          {medicine.instructions && (
-                            <p className="text-sm text-blue-600 mt-1">{medicine.instructions}</p>
-                          )}
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleRemoveMedicine(index)}
-                          className="text-red-600 hover:bg-red-50"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex gap-3 pt-4">
+              <div className="flex flex-wrap gap-2">
                 <Button
-                  onClick={handlePrescribeMedicines}
-                  className="flex-1 bg-gradient-to-r from-green-500 to-blue-600 hover:from-green-600 hover:to-blue-700"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setActiveTab("patients")}
                 >
-                  <Pill className="w-4 h-4 mr-2" />
-                  Prescribe Medicines
+                  <Users className="h-4 w-4 mr-1.5 text-[#12345B]" />
+                  Patient Directory
                 </Button>
-                <Button variant="outline" onClick={() => setShowMedicineForm(false)}>
-                  Cancel
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setOrderStep(1);
+                    setShowOrderModal(true);
+                  }}
+                  className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+                >
+                  <Plus className="h-4 w-4 mr-1.5" />
+                  New ServiceRequest
                 </Button>
               </div>
             </CardContent>
           </Card>
+
+          {/* KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <StatCard
+              title="Total Patients"
+              value={patients.length}
+              subtitle="Registered FHIR Patients"
+              icon={Users}
+              tone="navy"
+            />
+            <StatCard
+              title="Pending Service Requests"
+              value={pendingRequests.length}
+              subtitle="Active lab orders"
+              icon={Clock}
+              tone="warning"
+            />
+            <StatCard
+              title="Completed Reports"
+              value={reports.length}
+              subtitle="DiagnosticReports ready"
+              icon={CheckCircle2}
+              tone="success"
+            />
+            <StatCard
+              title="Today's Appointments"
+              value={todaysAppointments.length}
+              subtitle={`${appointments.length} total scheduled`}
+              icon={Calendar}
+              tone="blue"
+            />
+          </div>
+
+          {/* Appointments & Recent Patient Activity */}
+          <div className="grid lg:grid-cols-2 gap-6">
+            <Card className="border-[#E5EAF1] bg-white shadow-xs">
+              <CardHeader className="border-b border-[#E5EAF1] flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle className="text-base text-[#12345B]">
+                    Upcoming Patient Appointments
+                  </CardTitle>
+                  <CardDescription className="text-xs text-[#64748B]">
+                    Scheduled consultations &amp; follow-ups
+                  </CardDescription>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setActiveTab("appointments")}
+                  className="text-xs text-[#2563EB]"
+                >
+                  Manage
+                </Button>
+              </CardHeader>
+              <CardContent className="pt-4">
+                {appointments.length === 0 ? (
+                  <p className="text-sm text-[#64748B] py-8 text-center">
+                    No appointments scheduled yet.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {appointments.slice(0, 4).map((appt) => (
+                      <div
+                        key={appt.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-[#E5EAF1] p-3.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#172B4D] truncate">
+                            {appt.patientName}
+                          </p>
+                          <p className="text-xs text-[#64748B] truncate">
+                            {appt.startTime
+                              ? new Date(appt.startTime).toLocaleString([], {
+                                  dateStyle: "medium",
+                                  timeStyle: "short",
+                                })
+                              : ""}{" "}
+                            • {appt.reason || appt.appointmentType}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <StatusBadge status={appt.status} />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={() => openPatientDetails(appt.patientId)}
+                          >
+                            Chart
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="border-[#E5EAF1] bg-white shadow-xs">
+              <CardHeader className="border-b border-[#E5EAF1] flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle className="text-base text-[#12345B]">
+                    Recent Diagnostic Reports
+                  </CardTitle>
+                  <CardDescription className="text-xs text-[#64748B]">
+                    Latest laboratory results returned by pathology labs
+                  </CardDescription>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setActiveTab("diagnostic-reports")}
+                  className="text-xs text-[#2563EB]"
+                >
+                  View all
+                </Button>
+              </CardHeader>
+              <CardContent className="pt-4">
+                {reports.length === 0 ? (
+                  <p className="text-sm text-[#64748B] py-8 text-center">
+                    No diagnostic reports returned yet.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {reports.slice(0, 4).map((rep) => (
+                      <div
+                        key={rep.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-[#E5EAF1] p-3.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#172B4D] truncate">
+                            {rep.patientName} — {rep.testName}
+                          </p>
+                          <p className="text-xs text-[#64748B] truncate">
+                            {rep.labName} • {rep.interpretation}
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs shrink-0"
+                          onClick={() => setViewingReport(toPrintable(rep))}
+                        >
+                          <Eye className="h-3.5 w-3.5 mr-1" />
+                          Review
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Patient Management Preview + Quick Actions */}
+          <div className="grid lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2">
+              <DataTable
+                data={patients}
+                columns={patientColumns}
+                keyExtractor={(p) => p.id}
+                loading={loading}
+                error={error}
+                onRetry={loadData}
+                pageSize={5}
+                searchPlaceholder="Search patients by name, FHIR ID, or complaint..."
+                searchFilter={(p, q) =>
+                  `${p.firstName} ${p.lastName}`.toLowerCase().includes(q) ||
+                  p.fhirId.toLowerCase().includes(q) ||
+                  (p.complaint || "").toLowerCase().includes(q)
+                }
+                emptyIcon={Users}
+                emptyTitle="No registered patients"
+                emptyDescription="Patients appear here automatically once registered in the Patient Portal."
+              />
+            </div>
+
+            <Card className="border-[#E5EAF1] bg-white shadow-xs h-fit">
+              <CardHeader className="border-b border-[#E5EAF1]">
+                <CardTitle className="text-base text-[#12345B]">
+                  Quick Clinical Actions
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4 space-y-2.5">
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setOrderStep(1);
+                    setShowOrderModal(true);
+                  }}
+                >
+                  <FlaskConical className="h-4 w-4 mr-2 text-[#2563EB]" />
+                  Create Pathology ServiceRequest
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => setActiveTab("diagnostic-reports")}
+                >
+                  <ClipboardCheck className="h-4 w-4 mr-2 text-[#16A36A]" />
+                  Review Diagnostic Reports
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => setActiveTab("appointments")}
+                >
+                  <Calendar className="h-4 w-4 mr-2 text-[#12345B]" />
+                  Manage Appointments
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  onClick={() => setActiveTab("prescriptions")}
+                >
+                  <Pill className="h-4 w-4 mr-2 text-[#E9A23B]" />
+                  Medication Prescriptions
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       )}
 
-      {/* Existing modals remain the same but with enhanced styling */}
-      {/* Prescription Form Modal */}
-      {showPrescriptionForm && selectedPatient && !showLabSelection && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-2xl">
-            <CardHeader className="bg-gradient-to-r from-green-500 to-blue-600 text-white rounded-t-lg">
-              <CardTitle>Prescribe Tests for {selectedPatient.patientName}</CardTitle>
-              <CardDescription className="text-green-100">
-                Review patient complaint and prescribe appropriate tests
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-6 space-y-6">
-              {/* Patient Information */}
-              <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-4 rounded-lg border-l-4 border-blue-500">
-                <h4 className="font-semibold text-blue-800 mb-3">Patient Information & Complaint</h4>
-                <div className="text-sm space-y-2">
-                  <p>
-                    <strong>Name:</strong> {selectedPatient.patientName}
-                  </p>
-                  <p>
-                    <strong>Complaint:</strong> {selectedPatient.complaint}
-                  </p>
-                  <p>
-                    <strong>Duration:</strong> {selectedPatient.duration}
-                  </p>
-                  <p>
-                    <strong>Severity:</strong> {selectedPatient.severity}
-                  </p>
-                  {selectedPatient.symptoms && selectedPatient.symptoms.length > 0 && (
-                    <div>
-                      <strong>Symptoms:</strong>
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {selectedPatient.symptoms.map((symptom: string, index: number) => (
-                          <Badge key={index} variant="outline" className="text-xs bg-blue-100 border-blue-200">
-                            {symptom}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+      {/* PATIENTS DIRECTORY OR SELECTED PATIENT RECORD */}
+      {activeTab === "patients" &&
+        (loadingPatientDetails ? (
+          <div className="py-16 flex flex-col items-center justify-center gap-3 text-sm text-[#64748B]">
+            <Loader2 className="h-6 w-6 animate-spin text-[#2563EB]" />
+            Loading longitudinal FHIR patient record...
+          </div>
+        ) : selectedPatientRecords ? (
+          <PatientDetailsView
+            records={selectedPatientRecords}
+            onBack={() => setSelectedPatientRecords(null)}
+            title="Patient Clinical Record & Medical History"
+          />
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-[#12345B]">
+                Registered Patients
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Click Records to inspect full medical history, ServiceRequests,
+                Observations, and DiagnosticReports.
+              </p>
+            </div>
+            <DataTable
+              data={patients}
+              columns={patientColumns}
+              keyExtractor={(p) => p.id}
+              loading={loading}
+              error={error}
+              onRetry={loadData}
+              onRowClick={(p) => openPatientDetails(p.id)}
+              searchPlaceholder="Search by patient name, MRN, or complaint..."
+              searchFilter={(p, q) =>
+                `${p.firstName} ${p.lastName}`.toLowerCase().includes(q) ||
+                p.fhirId.toLowerCase().includes(q) ||
+                (p.complaint || "").toLowerCase().includes(q)
+              }
+              emptyIcon={Users}
+              emptyTitle="No patients registered"
+            />
+          </div>
+        ))}
+
+      {/* SERVICE REQUESTS */}
+      {activeTab === "service-requests" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#12345B]">
+                Pathology Service Requests
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Track every test order dispatched to partner laboratories.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setOrderStep(1);
+                setShowOrderModal(true);
+              }}
+              className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+            >
+              <Plus className="h-4 w-4 mr-1.5" />
+              New Test Order
+            </Button>
+          </div>
+
+          <DataTable
+            data={serviceRequests}
+            keyExtractor={(sr) => sr.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            searchPlaceholder="Search by patient, test, or lab..."
+            searchFilter={(sr, q) =>
+              sr.patientName.toLowerCase().includes(q) ||
+              sr.tests.join(" ").toLowerCase().includes(q) ||
+              (sr.labName || "").toLowerCase().includes(q) ||
+              sr.status.toLowerCase().includes(q)
+            }
+            emptyIcon={FileText}
+            emptyTitle="No pathology service requests"
+            emptyDescription="Create a new ServiceRequest to dispatch a pathology panel to a laboratory."
+            columns={[
+              {
+                key: "fhirId",
+                header: "FHIR ID",
+                render: (sr) => (
+                  <span className="font-mono text-xs text-[#12345B]">
+                    {sr.fhirId}
+                  </span>
+                ),
+              },
+              {
+                key: "patientName",
+                header: "Patient",
+                sortable: true,
+                sortValue: (sr) => sr.patientName,
+                render: (sr) => (
+                  <button
+                    type="button"
+                    onClick={() => openPatientDetails(sr.patientId)}
+                    className="font-semibold text-[#2563EB] hover:underline text-left"
+                  >
+                    {sr.patientName}
+                  </button>
+                ),
+              },
+              {
+                key: "tests",
+                header: "Ordered Tests",
+                render: (sr) => (
+                  <span className="text-sm text-[#172B4D]">
+                    {sr.tests.join(", ")}
+                  </span>
+                ),
+              },
+              {
+                key: "labName",
+                header: "Assigned Lab",
+                render: (sr) => (
+                  <span className="text-sm text-[#64748B]">
+                    {sr.labName || "Unassigned"}
+                  </span>
+                ),
+              },
+              {
+                key: "priority",
+                header: "Priority",
+                render: (sr) => (
+                  <StatusBadge status={sr.priority || "routine"} />
+                ),
+              },
+              {
+                key: "status",
+                header: "Status",
+                sortable: true,
+                sortValue: (sr) => sr.status,
+                render: (sr) => <StatusBadge status={sr.status} />,
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {/* DIAGNOSTIC REPORTS */}
+      {activeTab === "diagnostic-reports" && (
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-lg font-bold text-[#12345B]">
+              Completed Diagnostic Reports
+            </h2>
+            <p className="text-xs text-[#64748B]">
+              Review laboratory findings, issue medication prescriptions, or
+              schedule patient follow-ups.
+            </p>
+          </div>
+          <DataTable
+            data={reports}
+            keyExtractor={(r) => r.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            searchPlaceholder="Search reports by patient, test, or interpretation..."
+            searchFilter={(r, q) =>
+              r.patientName.toLowerCase().includes(q) ||
+              r.testName.toLowerCase().includes(q) ||
+              r.interpretation.toLowerCase().includes(q)
+            }
+            emptyIcon={ClipboardCheck}
+            emptyTitle="No diagnostic reports available"
+            emptyDescription="Completed reports uploaded by laboratories will appear here."
+            columns={[
+              {
+                key: "patientName",
+                header: "Patient",
+                sortable: true,
+                sortValue: (r) => r.patientName,
+                render: (r) => (
+                  <div>
+                    <p className="font-semibold text-[#172B4D]">
+                      {r.patientName}
+                    </p>
+                    <p className="text-xs font-mono text-[#64748B]">
+                      {r.fhirId}
+                    </p>
+                  </div>
+                ),
+              },
+              {
+                key: "testName",
+                header: "Panel",
+                render: (r) => (
+                  <span className="text-sm text-[#172B4D]">{r.testName}</span>
+                ),
+              },
+              {
+                key: "labName",
+                header: "Laboratory",
+                render: (r) => (
+                  <span className="text-xs text-[#64748B]">{r.labName}</span>
+                ),
+              },
+              {
+                key: "interpretation",
+                header: "Interpretation",
+                render: (r) => <StatusBadge status={r.interpretation} label={r.interpretation} />,
+              },
+              {
+                key: "actions",
+                header: "Clinical Follow-up",
+                render: (r) => (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      onClick={() => setViewingReport(toPrintable(r))}
+                    >
+                      <Eye className="h-3.5 w-3.5 mr-1" />
+                      View
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      onClick={() => {
+                        setRxPatient({
+                          patientId: r.patientId,
+                          patientName: r.patientName,
+                          reportId: r.id,
+                          testName: r.testName,
+                        });
+                        setShowRxModal(true);
+                      }}
+                    >
+                      <Pill className="h-3.5 w-3.5 mr-1 text-[#2563EB]" />
+                      Prescribe
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      onClick={() => {
+                        setFollowUpTarget({
+                          patientId: r.patientId,
+                          patientName: r.patientName,
+                        });
+                        setShowFollowUpModal(true);
+                      }}
+                    >
+                      <Calendar className="h-3.5 w-3.5 mr-1 text-[#16A36A]" />
+                      Follow-up
+                    </Button>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {/* PRESCRIPTIONS */}
+      {activeTab === "prescriptions" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#12345B]">
+                Medication Prescriptions (FHIR MedicationRequest)
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Issued medication orders linked to patient diagnostic reports.
+              </p>
+            </div>
+            {patients.length > 0 && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setRxPatient({
+                    patientId: patients[0].id,
+                    patientName: `${patients[0].firstName} ${patients[0].lastName}`,
+                  });
+                  setShowRxModal(true);
+                }}
+                className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                Issue Prescription
+              </Button>
+            )}
+          </div>
+
+          <DataTable
+            data={prescriptions}
+            keyExtractor={(m) => m.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            emptyIcon={Pill}
+            emptyTitle="No medication prescriptions issued"
+            emptyDescription="Issue prescriptions directly from a completed DiagnosticReport or click Issue Prescription."
+            searchPlaceholder="Search prescriptions by patient or medicine..."
+            searchFilter={(m, q) =>
+              m.patientName.toLowerCase().includes(q) ||
+              m.medicines.some((item) => item.name.toLowerCase().includes(q))
+            }
+            columns={[
+              {
+                key: "patientName",
+                header: "Patient",
+                render: (m) => (
+                  <div>
+                    <p className="font-semibold text-[#172B4D]">
+                      {m.patientName}
+                    </p>
+                    <p className="text-xs font-mono text-[#64748B]">
+                      {m.fhirId}
+                    </p>
+                  </div>
+                ),
+              },
+              {
+                key: "medicines",
+                header: "Medications",
+                render: (m) => (
+                  <div className="space-y-1">
+                    {m.medicines.map((item, idx) => (
+                      <p key={idx} className="text-xs text-[#172B4D]">
+                        <strong>{item.name}</strong> {item.dosage} •{" "}
+                        {item.frequency} ({item.duration})
+                      </p>
+                    ))}
+                  </div>
+                ),
+              },
+              {
+                key: "testName",
+                header: "Linked Report",
+                render: (m) => (
+                  <span className="text-xs text-[#64748B]">
+                    {m.testName || "Clinical Consultation"}
+                  </span>
+                ),
+              },
+              {
+                key: "status",
+                header: "Status",
+                render: (m) => <StatusBadge status={m.status} />,
+              },
+              {
+                key: "createdAt",
+                header: "Date",
+                render: (m) => (
+                  <span className="text-xs text-[#64748B]">
+                    {m.createdAt
+                      ? new Date(m.createdAt).toLocaleDateString()
+                      : "-"}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {/* APPOINTMENTS */}
+      {activeTab === "appointments" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#12345B]">
+                Appointments Schedule
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Confirm, complete, or manage patient consultation requests.
+              </p>
+            </div>
+            {patients.length > 0 && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setFollowUpTarget({
+                    patientId: patients[0].id,
+                    patientName: `${patients[0].firstName} ${patients[0].lastName}`,
+                  });
+                  setShowFollowUpModal(true);
+                }}
+                className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                Schedule Follow-up
+              </Button>
+            )}
+          </div>
+
+          <DataTable
+            data={appointments}
+            keyExtractor={(a) => a.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            emptyIcon={Calendar}
+            emptyTitle="No appointments scheduled"
+            emptyDescription="Patient-requested consultations and doctor-scheduled follow-ups appear here."
+            searchPlaceholder="Search by patient or reason..."
+            searchFilter={(a, q) =>
+              a.patientName.toLowerCase().includes(q) ||
+              (a.reason || "").toLowerCase().includes(q)
+            }
+            columns={[
+              {
+                key: "patientName",
+                header: "Patient",
+                render: (a) => (
+                  <button
+                    type="button"
+                    onClick={() => openPatientDetails(a.patientId)}
+                    className="font-semibold text-[#2563EB] hover:underline text-left"
+                  >
+                    {a.patientName}
+                  </button>
+                ),
+              },
+              {
+                key: "startTime",
+                header: "Date & Time",
+                sortable: true,
+                sortValue: (a) => a.startTime,
+                render: (a) => (
+                  <span className="text-xs text-[#172B4D]">
+                    {a.startTime
+                      ? new Date(a.startTime).toLocaleString([], {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })
+                      : "-"}
+                  </span>
+                ),
+              },
+              {
+                key: "reason",
+                header: "Reason",
+                render: (a) => (
+                  <span className="text-xs text-[#64748B]">
+                    {a.reason || a.appointmentType || "Consultation"}
+                  </span>
+                ),
+              },
+              {
+                key: "status",
+                header: "Status",
+                render: (a) => <StatusBadge status={a.status} />,
+              },
+              {
+                key: "actions",
+                header: "Actions",
+                render: (a) => (
+                  <div className="flex items-center gap-1.5">
+                    {a.status === "booked" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs text-[#16A36A]"
+                        onClick={() =>
+                          handleAppointmentDecision(a.id, "confirmed")
+                        }
+                      >
+                        Confirm
+                      </Button>
+                    )}
+                    {a.status !== "fulfilled" && a.status !== "cancelled" && (
+                      <Button
+                        size="sm"
+                        className="h-7 text-xs bg-[#12345B] text-white"
+                        onClick={() =>
+                          handleAppointmentDecision(a.id, "fulfilled")
+                        }
+                      >
+                        Complete
+                      </Button>
+                    )}
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {/* PROFILE */}
+      {activeTab === "profile" && (
+        <Card className="border-[#E5EAF1] bg-white shadow-xs max-w-2xl">
+          <CardHeader className="border-b border-[#E5EAF1]">
+            <CardTitle className="text-lg text-[#12345B] flex items-center gap-2">
+              <Stethoscope className="h-5 w-5 text-[#16A36A]" />
+              Clinician Profile
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-6 space-y-4 text-sm">
+            <div className="flex items-center gap-4">
+              <PatientAvatar name={user.name} size="lg" tone="teal" />
+              <div>
+                <p className="text-lg font-bold text-[#172B4D]">{user.name}</p>
+                <p className="text-xs font-mono text-[#64748B]">
+                  Practitioner/{user.fhirId}
+                </p>
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-[#E5EAF1]">
+              <div>
+                <p className="text-xs text-[#64748B]">Email</p>
+                <p className="font-medium text-[#172B4D]">{user.email}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#64748B]">Username</p>
+                <p className="font-mono font-medium text-[#172B4D]">
+                  {user.username}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* SETTINGS */}
+      {activeTab === "settings" && (
+        <Card className="border-[#E5EAF1] bg-white shadow-xs max-w-xl">
+          <CardHeader className="border-b border-[#E5EAF1]">
+            <CardTitle className="text-lg text-[#12345B]">
+              Security Settings
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-6">
+            <form onSubmit={handleChangePassword} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="doc-cur-pwd">Current Password</Label>
+                <Input
+                  id="doc-cur-pwd"
+                  type="password"
+                  value={pwdForm.currentPassword}
+                  onChange={(e) =>
+                    setPwdForm({ ...pwdForm, currentPassword: e.target.value })
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="doc-new-pwd">New Password</Label>
+                <Input
+                  id="doc-new-pwd"
+                  type="password"
+                  value={pwdForm.newPassword}
+                  onChange={(e) =>
+                    setPwdForm({ ...pwdForm, newPassword: e.target.value })
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="doc-conf-pwd">Confirm Password</Label>
+                <Input
+                  id="doc-conf-pwd"
+                  type="password"
+                  value={pwdForm.confirmPassword}
+                  onChange={(e) =>
+                    setPwdForm({ ...pwdForm, confirmPassword: e.target.value })
+                  }
+                />
+              </div>
+              <Button
+                type="submit"
+                disabled={changingPwd}
+                className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                {changingPwd && (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                )}
+                Update Password
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Order Pathology Tests Modal */}
+      <Dialog open={showOrderModal} onOpenChange={setShowOrderModal}>
+        <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto border-[#E5EAF1] bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-[#12345B]">
+              {orderStep === 1
+                ? "Create Pathology ServiceRequest"
+                : "Select Target Pathology Laboratory"}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#64748B]">
+              {orderStep === 1
+                ? "Select patient, diagnostic panels, priority, and clinical reasoning."
+                : "Choose an accredited laboratory to process this FHIR ServiceRequest."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {orderStep === 1 ? (
+            <div className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="sr-patient">Patient *</Label>
+                  <Select
+                    value={orderForm.patientId}
+                    onValueChange={(value) =>
+                      setOrderForm({ ...orderForm, patientId: value })
+                    }
+                  >
+                    <SelectTrigger id="sr-patient">
+                      <SelectValue placeholder="Select patient" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {patients.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.firstName} {p.lastName} ({p.fhirId})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="sr-priority">Priority</Label>
+                  <Select
+                    value={orderForm.priority}
+                    onValueChange={(value) =>
+                      setOrderForm({ ...orderForm, priority: value })
+                    }
+                  >
+                    <SelectTrigger id="sr-priority">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="routine">Routine</SelectItem>
+                      <SelectItem value="urgent">Urgent</SelectItem>
+                      <SelectItem value="stat">STAT</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 
-              {/* Test Selection */}
-              <div>
-                <Label className="text-lg font-semibold">Select Tests to Prescribe</Label>
-                <div className="grid grid-cols-2 gap-3 mt-3 max-h-64 overflow-y-auto border rounded-lg p-4 bg-gray-50">
-                  {availableTests.map((test) => (
+              <div className="space-y-2">
+                <Label>Pathology Panels *</Label>
+                <div className="grid sm:grid-cols-2 gap-2.5 rounded-lg border border-[#E5EAF1] bg-[#F5F8FC] p-3.5 max-h-56 overflow-y-auto">
+                  {AVAILABLE_PATHOLOGY_TESTS.map((test) => (
                     <div key={test} className="flex items-center space-x-2">
                       <Checkbox
-                        id={test}
-                        checked={selectedTests.includes(test)}
+                        id={`ord-${test}`}
+                        checked={orderForm.tests.includes(test)}
                         onCheckedChange={(checked) => {
-                          if (checked) {
-                            setSelectedTests([...selectedTests, test])
-                          } else {
-                            setSelectedTests(selectedTests.filter((t) => t !== test))
-                          }
+                          setOrderForm((prev) => ({
+                            ...prev,
+                            tests: checked
+                              ? [...prev.tests, test]
+                              : prev.tests.filter((t) => t !== test),
+                          }));
                         }}
                       />
-                      <Label htmlFor={test} className="text-sm">
+                      <Label
+                        htmlFor={`ord-${test}`}
+                        className="text-sm font-normal cursor-pointer"
+                      >
                         {test}
                       </Label>
                     </div>
@@ -909,217 +1557,339 @@ export function DoctorDashboard({ user, onLogout }: DoctorDashboardProps) {
                 </div>
               </div>
 
-              {/* Clinical Reasoning */}
-              <div>
-                <Label htmlFor="clinical-reasoning" className="text-lg font-semibold">
-                  Clinical Reasoning *
-                </Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="sr-reason">Clinical Reasoning *</Label>
                 <Textarea
-                  id="clinical-reasoning"
-                  value={clinicalReasoning}
-                  onChange={(e) => setClinicalReasoning(e.target.value)}
-                  placeholder="Explain why these tests are necessary based on the patient's complaint and symptoms..."
-                  rows={4}
-                  required
-                  className="mt-2"
+                  id="sr-reason"
+                  rows={3}
+                  value={orderForm.clinicalReasoning}
+                  onChange={(e) =>
+                    setOrderForm({
+                      ...orderForm,
+                      clinicalReasoning: e.target.value,
+                    })
+                  }
+                  placeholder="Document clinical indication for these diagnostic tests..."
                 />
               </div>
 
-              <div className="flex gap-3 pt-4">
+              <div className="flex justify-end gap-2 pt-2">
                 <Button
-                  onClick={handlePrescribeTests}
-                  className="flex-1 bg-gradient-to-r from-green-500 to-blue-600 hover:from-green-600 hover:to-blue-700"
+                  variant="outline"
+                  onClick={() => setShowOrderModal(false)}
                 >
-                  Next: Select Lab
-                </Button>
-                <Button variant="outline" onClick={() => setShowPrescriptionForm(false)}>
                   Cancel
                 </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* Lab Selection Modal */}
-      {showLabSelection && selectedPatient && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <Card className="w-full max-w-7xl max-h-[90vh] overflow-y-auto shadow-2xl">
-            <CardHeader className="bg-gradient-to-r from-orange-500 to-red-600 text-white rounded-t-lg">
-              <CardTitle className="flex items-center gap-2">
-                <MapPin className="w-6 h-6" />
-                Select Lab for {selectedPatient.patientName}
-              </CardTitle>
-              <CardDescription className="text-orange-100">
-                Choose a nearby lab to send the test request
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-6 space-y-6">
-              {/* Prescription Summary */}
-              <div className="bg-gradient-to-r from-green-50 to-green-100 p-4 rounded-lg border-l-4 border-green-500">
-                <h4 className="font-semibold text-green-800 mb-3">Prescription Summary</h4>
-                <div className="text-sm text-green-700 space-y-1">
-                  <p>
-                    <strong>Patient:</strong> {selectedPatient.patientName}
-                  </p>
-                  <p>
-                    <strong>Tests:</strong> {selectedTests.join(", ")}
-                  </p>
-                  <p>
-                    <strong>Clinical Reasoning:</strong> {clinicalReasoning}
-                  </p>
-                </div>
-              </div>
-
-              {/* Map Integration */}
-              <MapIntegration onLabSelect={handleLabSelect} showLabSelection={true} />
-
-              <div className="flex gap-3 pt-4">
                 <Button
-                  onClick={handleSendToLab}
-                  className="flex-1 bg-gradient-to-r from-green-500 to-blue-600 hover:from-green-600 hover:to-blue-700"
-                  disabled={!selectedLab}
+                  onClick={() => {
+                    if (
+                      !orderForm.patientId ||
+                      orderForm.tests.length === 0 ||
+                      !orderForm.clinicalReasoning.trim()
+                    ) {
+                      toast.error(
+                        "Select a patient, at least one test, and clinical reasoning."
+                      );
+                      return;
+                    }
+                    setOrderStep(2);
+                  }}
+                  className="bg-[#12345B] hover:bg-[#0E2947] text-white"
                 >
-                  <Send className="w-4 h-4 mr-2" />
-                  Send Request to {selectedLab?.name || "Selected Lab"}
+                  Next: Choose Laboratory
                 </Button>
-                <Button variant="outline" onClick={() => setShowLabSelection(false)}>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <MapIntegration
+                showLabSelection={true}
+                onLabSelect={(lab) =>
+                  setOrderForm((prev) => ({ ...prev, selectedLab: lab }))
+                }
+              />
+              <div className="flex items-center justify-between pt-2 border-t border-[#E5EAF1]">
+                <Button variant="outline" onClick={() => setOrderStep(1)}>
                   Back
                 </Button>
+                <Button
+                  disabled={orderSubmitting || !orderForm.selectedLab}
+                  onClick={handleSubmitOrder}
+                  className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+                >
+                  {orderSubmitting && (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  )}
+                  Send Order to{" "}
+                  {orderForm.selectedLab?.name || "Selected Laboratory"}
+                </Button>
               </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
-      {/* Follow-up Form Modal */}
-      {showFollowUpForm && selectedResult && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-2xl">
-            <CardHeader className="bg-gradient-to-r from-purple-500 to-pink-600 text-white rounded-t-lg">
-              <CardTitle className="flex items-center gap-2">
-                <Calendar className="w-6 h-6" />
-                Schedule Follow-up Appointment
-              </CardTitle>
-              <CardDescription className="text-purple-100">
-                Schedule follow-up for {selectedResult.patientName}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-6 space-y-6">
-              <div className="bg-gradient-to-r from-blue-50 to-blue-100 p-4 rounded-lg border-l-4 border-blue-500">
-                <h5 className="font-semibold text-blue-800 mb-2">Test Results Summary:</h5>
-                <p className="text-blue-700">{selectedResult.testName} results are available for review</p>
+      {/* Prescribe Medication Modal */}
+      <Dialog open={showRxModal} onOpenChange={setShowRxModal}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto border-[#E5EAF1] bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-[#12345B]">
+              Prescribe Medication — {rxPatient?.patientName}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#64748B]">
+              Creates a FHIR R4 MedicationRequest accessible in the Patient
+              Portal.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            {patients.length > 0 && (
+              <div className="space-y-1.5">
+                <Label>Patient</Label>
+                <Select
+                  value={rxPatient?.patientId || ""}
+                  onValueChange={(val) => {
+                    const p = patients.find((x) => x.id === val);
+                    if (p) {
+                      setRxPatient({
+                        patientId: p.id,
+                        patientName: `${p.firstName} ${p.lastName}`,
+                      });
+                    }
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {patients.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.firstName} {p.lastName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
+            )}
 
-              <div>
-                <Label htmlFor="reason" className="text-lg font-semibold">
-                  Reason for Follow-up *
-                </Label>
-                <Textarea
-                  id="reason"
-                  value={followUpData.reason}
-                  onChange={(e) => setFollowUpData({ ...followUpData, reason: e.target.value })}
-                  placeholder="Explain why a follow-up is needed based on the test results..."
-                  rows={3}
-                  required
-                  className="mt-2"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="date" className="font-semibold">
-                    Appointment Date *
-                  </Label>
-                  <Input
-                    id="date"
-                    type="date"
-                    value={followUpData.appointmentDate}
-                    onChange={(e) => setFollowUpData({ ...followUpData, appointmentDate: e.target.value })}
-                    min={new Date().toISOString().split("T")[0]}
-                    required
-                    className="mt-2"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="time" className="font-semibold">
-                    Appointment Time *
-                  </Label>
-                  <Input
-                    id="time"
-                    type="time"
-                    value={followUpData.appointmentTime}
-                    onChange={(e) => setFollowUpData({ ...followUpData, appointmentTime: e.target.value })}
-                    required
-                    className="mt-2"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <Label htmlFor="instructions" className="font-semibold">
-                  Instructions for Patient
-                </Label>
-                <Textarea
-                  id="instructions"
-                  value={followUpData.instructions}
-                  onChange={(e) => setFollowUpData({ ...followUpData, instructions: e.target.value })}
-                  placeholder="Any specific instructions or preparations for the follow-up visit..."
-                  rows={2}
-                  className="mt-2"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="location" className="font-semibold">
-                    Location
-                  </Label>
-                  <Input
-                    id="location"
-                    value={followUpData.location}
-                    onChange={(e) => setFollowUpData({ ...followUpData, location: e.target.value })}
-                    placeholder="Doctor's office, clinic, etc."
-                    className="mt-2"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="duration" className="font-semibold">
-                    Duration
-                  </Label>
+            <div className="rounded-lg border border-[#E5EAF1] bg-[#F5F8FC] p-4 space-y-3">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Medicine *</Label>
                   <Select
-                    value={followUpData.duration}
-                    onValueChange={(value) => setFollowUpData({ ...followUpData, duration: value })}
+                    value={rxDraft.name}
+                    onValueChange={(v) => setRxDraft({ ...rxDraft, name: v })}
                   >
-                    <SelectTrigger className="mt-2">
+                    <SelectTrigger className="bg-white">
+                      <SelectValue placeholder="Select medication" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {COMMON_MEDICINES.map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {m}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Dosage *</Label>
+                  <Input
+                    value={rxDraft.dosage}
+                    onChange={(e) =>
+                      setRxDraft({ ...rxDraft, dosage: e.target.value })
+                    }
+                    placeholder="500 mg"
+                    className="bg-white"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Frequency</Label>
+                  <Select
+                    value={rxDraft.frequency}
+                    onValueChange={(v) =>
+                      setRxDraft({ ...rxDraft, frequency: v })
+                    }
+                  >
+                    <SelectTrigger className="bg-white">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="15 minutes">15 minutes</SelectItem>
-                      <SelectItem value="30 minutes">30 minutes</SelectItem>
-                      <SelectItem value="45 minutes">45 minutes</SelectItem>
-                      <SelectItem value="1 hour">1 hour</SelectItem>
+                      <SelectItem value="Once daily">Once daily</SelectItem>
+                      <SelectItem value="Twice daily">Twice daily</SelectItem>
+                      <SelectItem value="Three times daily">
+                        Three times daily
+                      </SelectItem>
+                      <SelectItem value="As needed">As needed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Duration</Label>
+                  <Select
+                    value={rxDraft.duration}
+                    onValueChange={(v) =>
+                      setRxDraft({ ...rxDraft, duration: v })
+                    }
+                  >
+                    <SelectTrigger className="bg-white">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="5 days">5 days</SelectItem>
+                      <SelectItem value="7 days">7 days</SelectItem>
+                      <SelectItem value="14 days">14 days</SelectItem>
+                      <SelectItem value="30 days">30 days</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
               </div>
+              <Input
+                value={rxDraft.instructions || ""}
+                onChange={(e) =>
+                  setRxDraft({ ...rxDraft, instructions: e.target.value })
+                }
+                placeholder="Instructions (e.g., take after meals)"
+                className="bg-white"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleAddMedicineToDraft}
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5" />
+                Add to Prescription
+              </Button>
+            </div>
 
-              <div className="flex gap-3 pt-4">
-                <Button
-                  onClick={handleScheduleFollowUp}
-                  className="flex-1 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-600 hover:to-pink-700"
-                >
-                  <Calendar className="w-4 h-4 mr-2" />
-                  Schedule Follow-up
-                </Button>
-                <Button variant="outline" onClick={() => setShowFollowUpForm(false)}>
-                  Cancel
-                </Button>
+            {rxMedicines.length > 0 && (
+              <div className="space-y-2">
+                {rxMedicines.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between rounded-lg border border-[#E5EAF1] px-3 py-2 text-sm"
+                  >
+                    <span>
+                      <strong>{item.name}</strong> · {item.dosage} ·{" "}
+                      {item.frequency} ({item.duration})
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        setRxMedicines((prev) =>
+                          prev.filter((_, i) => i !== idx)
+                        )
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-[#DC4C4C]" />
+                    </Button>
+                  </div>
+                ))}
               </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-    </div>
-  )
+            )}
+
+            <Textarea
+              rows={2}
+              value={rxNotes}
+              onChange={(e) => setRxNotes(e.target.value)}
+              placeholder="Optional clinical notes..."
+            />
+
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowRxModal(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={rxSubmitting || rxMedicines.length === 0}
+                onClick={handleSubmitPrescription}
+                className="bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                {rxSubmitting && (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                )}
+                Issue Prescription
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Follow-up Modal */}
+      <Dialog open={showFollowUpModal} onOpenChange={setShowFollowUpModal}>
+        <DialogContent className="sm:max-w-md border-[#E5EAF1] bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-[#12345B]">
+              Schedule Follow-up — {followUpTarget?.patientName}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateFollowUp} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Date *</Label>
+                <Input
+                  type="date"
+                  min={new Date().toISOString().split("T")[0]}
+                  value={followUpForm.date}
+                  onChange={(e) =>
+                    setFollowUpForm({ ...followUpForm, date: e.target.value })
+                  }
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Time *</Label>
+                <Input
+                  type="time"
+                  value={followUpForm.time}
+                  onChange={(e) =>
+                    setFollowUpForm({ ...followUpForm, time: e.target.value })
+                  }
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Clinical Reason *</Label>
+              <Textarea
+                rows={2}
+                value={followUpForm.reason}
+                onChange={(e) =>
+                  setFollowUpForm({ ...followUpForm, reason: e.target.value })
+                }
+                placeholder="Discuss diagnostic report findings..."
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowFollowUpModal(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={followUpSubmitting}
+                className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+              >
+                {followUpSubmitting && (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                )}
+                Schedule
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ReportViewerModal
+        report={viewingReport}
+        open={!!viewingReport}
+        onClose={() => setViewingReport(null)}
+      />
+    </AppShell>
+  );
 }

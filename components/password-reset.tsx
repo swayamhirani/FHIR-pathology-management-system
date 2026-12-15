@@ -1,287 +1,234 @@
-"use client"
+"use client";
 
-import { useState } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { ArrowLeft, Mail, Key, CheckCircle } from "lucide-react"
-import { toast } from "sonner"
+import React, { useState } from "react";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ArrowLeft, Mail, Key, CheckCircle2, Loader2, AlertCircle } from "lucide-react";
+import { toast } from "sonner";
+import { BrandLogo } from "@/components/shared/brand-logo";
+import { requestPasswordReset, confirmPasswordReset } from "@/lib/api/auth";
 
 interface PasswordResetProps {
-  onBack: () => void
+  onBack: () => void;
 }
 
 export function PasswordReset({ onBack }: PasswordResetProps) {
-  const [step, setStep] = useState(1) // 1: Email, 2: Token, 3: New Password
-  const [email, setEmail] = useState("")
-  const [resetToken, setResetToken] = useState("")
-  const [newPassword, setNewPassword] = useState("")
-  const [confirmPassword, setConfirmPassword] = useState("")
-  const [generatedToken, setGeneratedToken] = useState("")
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [email, setEmail] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [devNotice, setDevNotice] = useState<string | null>(null);
 
-  const handleSendResetEmail = () => {
+  const handleRequestReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
     if (!email.trim()) {
-      toast.error("Please enter your email address")
-      return
+      setError("Please enter your registered email address.");
+      return;
     }
 
-    // Check if email exists in any user database
-    const patients = JSON.parse(localStorage.getItem("patients") || "[]")
-    const patient = patients.find((p: any) => p.email === email)
-
-    if (patient) {
-      // Generate reset token
-      const token = Math.random().toString(36).substr(2, 8).toUpperCase()
-      setGeneratedToken(token)
-
-      // Store reset token with expiry
-      const resetData = {
-        email,
-        token,
-        userId: patient.id,
-        userType: "patient",
-        expiry: Date.now() + 24 * 60 * 60 * 1000, // 24 hours
+    setLoading(true);
+    try {
+      const res = await requestPasswordReset(email.trim());
+      if (res.emailSent) {
+        toast.success("Reset token sent to your email address.");
+      } else {
+        toast.info(res.message);
       }
-
-      const existingResets = JSON.parse(localStorage.getItem("passwordResets") || "[]")
-      existingResets.push(resetData)
-      localStorage.setItem("passwordResets", JSON.stringify(existingResets))
-
-      // In real app, send email here
-      // For demo, we'll show the token
-      toast.success("Reset token sent! Check your email.")
-      setStep(2)
-      return
-    }
-
-    // Check doctor credentials (mock data)
-    const mockDoctors = [
-      { email: "dr.johnson@hospital.com", id: "doc-001", name: "Dr. Sarah Johnson" },
-      { email: "dr.chen@hospital.com", id: "doc-002", name: "Dr. Michael Chen" },
-      { email: "dr.davis@hospital.com", id: "doc-003", name: "Dr. Emily Davis" },
-      { email: "dr.wilson@hospital.com", id: "doc-004", name: "Dr. Robert Wilson" },
-      { email: "dr.anderson@hospital.com", id: "doc-005", name: "Dr. Lisa Anderson" },
-    ]
-
-    const doctor = mockDoctors.find((d) => d.email === email)
-    if (doctor) {
-      const token = Math.random().toString(36).substr(2, 8).toUpperCase()
-      setGeneratedToken(token)
-
-      const resetData = {
-        email,
-        token,
-        userId: doctor.id,
-        userType: "doctor",
-        expiry: Date.now() + 24 * 60 * 60 * 1000,
+      if (res.devToken) {
+        setDevNotice(
+          `SMTP is not configured on this server. Development reset token: ${res.devToken}`
+        );
       }
-
-      const existingResets = JSON.parse(localStorage.getItem("passwordResets") || "[]")
-      existingResets.push(resetData)
-      localStorage.setItem("passwordResets", JSON.stringify(existingResets))
-
-      toast.success("Reset token sent! Check your email.")
-      setStep(2)
-      return
+      setStep(2);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to initiate password reset.";
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    // Check lab credentials (mock data)
-    const mockLabs = [
-      { email: "admin@citydiagnostics.com", id: "lab-001", name: "City Diagnostics Center" },
-      { email: "admin@healthlab.com", id: "lab-002", name: "HealthLab Express" },
-      { email: "admin@medtest.com", id: "lab-003", name: "MedTest Laboratory" },
-    ]
-
-    const lab = mockLabs.find((l) => l.email === email)
-    if (lab) {
-      const token = Math.random().toString(36).substr(2, 8).toUpperCase()
-      setGeneratedToken(token)
-
-      const resetData = {
-        email,
-        token,
-        userId: lab.id,
-        userType: "lab",
-        expiry: Date.now() + 24 * 60 * 60 * 1000,
-      }
-
-      const existingResets = JSON.parse(localStorage.getItem("passwordResets") || "[]")
-      existingResets.push(resetData)
-      localStorage.setItem("passwordResets", JSON.stringify(existingResets))
-
-      toast.success("Reset token sent! Check your email.")
-      setStep(2)
-      return
+  const handleConfirmReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!resetToken.trim() || !newPassword || !confirmPassword) {
+      setError("Please fill in the reset token and new password fields.");
+      return;
     }
-
-    toast.error("Email address not found in our system")
-  }
-
-  const handleVerifyToken = () => {
-    if (!resetToken.trim()) {
-      toast.error("Please enter the reset token")
-      return
-    }
-
-    const resets = JSON.parse(localStorage.getItem("passwordResets") || "[]")
-    const validReset = resets.find(
-      (r: any) => r.email === email && r.token === resetToken.toUpperCase() && r.expiry > Date.now(),
-    )
-
-    if (validReset) {
-      toast.success("Token verified! Please set your new password.")
-      setStep(3)
-    } else {
-      toast.error("Invalid or expired reset token")
-    }
-  }
-
-  const handleResetPassword = () => {
-    if (!newPassword.trim() || !confirmPassword.trim()) {
-      toast.error("Please fill in all password fields")
-      return
-    }
-
     if (newPassword !== confirmPassword) {
-      toast.error("Passwords do not match")
-      return
+      setError("Passwords do not match.");
+      return;
     }
-
     if (newPassword.length < 6) {
-      toast.error("Password must be at least 6 characters long")
-      return
+      setError("Password must be at least 6 characters long.");
+      return;
     }
 
-    const resets = JSON.parse(localStorage.getItem("passwordResets") || "[]")
-    const validReset = resets.find(
-      (r: any) => r.email === email && r.token === resetToken.toUpperCase() && r.expiry > Date.now(),
-    )
-
-    if (!validReset) {
-      toast.error("Invalid reset session")
-      return
+    setLoading(true);
+    try {
+      await confirmPasswordReset({
+        email: email.trim(),
+        token: resetToken.trim(),
+        newPassword,
+      });
+      toast.success("Password updated successfully.");
+      setStep(3);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to reset password.";
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
     }
-
-    // Update password based on user type
-    if (validReset.userType === "patient") {
-      const patients = JSON.parse(localStorage.getItem("patients") || "[]")
-      const updatedPatients = patients.map((p: any) =>
-        p.id === validReset.userId ? { ...p, password: newPassword } : p,
-      )
-      localStorage.setItem("patients", JSON.stringify(updatedPatients))
-    }
-    // For doctors and labs, we would update their password stores here
-    // Since they use mock data, we'll just show success
-
-    // Remove used reset token
-    const remainingResets = resets.filter((r: any) => r.token !== resetToken.toUpperCase())
-    localStorage.setItem("passwordResets", JSON.stringify(remainingResets))
-
-    toast.success("Password reset successfully! You can now login with your new password.")
-    setTimeout(() => {
-      onBack()
-    }, 2000)
-  }
+  };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <div className="flex items-center gap-2 mb-2">
-            <Button variant="ghost" size="sm" onClick={onBack}>
-              <ArrowLeft className="w-4 h-4" />
+    <div className="min-h-screen bg-[#F5F8FC] flex items-center justify-center p-4">
+      <Card className="w-full max-w-md border-[#E5EAF1] bg-white shadow-xs">
+        <CardHeader className="border-b border-[#E5EAF1] space-y-3">
+          <div className="flex items-center justify-between">
+            <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2">
+              <ArrowLeft className="h-4 w-4 mr-1.5" />
+              Back
             </Button>
-            <div>
-              <CardTitle>Reset Password</CardTitle>
-              <CardDescription>
-                {step === 1 && "Enter your email to receive a reset token"}
-                {step === 2 && "Enter the reset token sent to your email"}
-                {step === 3 && "Set your new password"}
-              </CardDescription>
-            </div>
+            <BrandLogo variant="light" size="sm" showSubtitle={false} />
+          </div>
+          <div>
+            <CardTitle className="text-xl text-[#12345B]">
+              Reset Password
+            </CardTitle>
+            <CardDescription className="text-[#64748B]">
+              {step === 1 && "Enter your account email to request a reset token."}
+              {step === 2 && "Enter the reset token and choose a new password."}
+              {step === 3 && "Your account password has been updated."}
+            </CardDescription>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
+
+        <CardContent className="pt-6 space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-[#DC4C4C]">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
           {step === 1 && (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="email">Email Address</Label>
+            <form onSubmit={handleRequestReset} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="reset-email">Email Address</Label>
                 <Input
-                  id="email"
+                  id="reset-email"
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Enter your registered email"
+                  disabled={loading}
                 />
               </div>
-              <Button onClick={handleSendResetEmail} className="w-full">
-                <Mail className="w-4 h-4 mr-2" />
-                Send Reset Token
+              <Button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                {loading ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <Mail className="h-4 w-4 mr-2" />
+                )}
+                Request Reset Token
               </Button>
-            </>
+            </form>
           )}
 
           {step === 2 && (
-            <>
-              <div className="bg-blue-50 p-3 rounded-md">
-                <p className="text-sm text-blue-800">
-                  <strong>Demo Token:</strong> {generatedToken}
-                </p>
-                <p className="text-xs text-blue-600 mt-1">In production, this would be sent to your email address.</p>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="token">Reset Token</Label>
+            <form onSubmit={handleConfirmReset} className="space-y-4">
+              {devNotice && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  {devNotice}
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="reset-token">Reset Token</Label>
                 <Input
-                  id="token"
+                  id="reset-token"
                   value={resetToken}
                   onChange={(e) => setResetToken(e.target.value)}
-                  placeholder="Enter the reset token"
+                  placeholder="Enter reset token"
+                  disabled={loading}
                 />
               </div>
-              <Button onClick={handleVerifyToken} className="w-full">
-                <Key className="w-4 h-4 mr-2" />
-                Verify Token
-              </Button>
-            </>
-          )}
-
-          {step === 3 && (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="newPassword">New Password</Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-password">New Password</Label>
                 <Input
-                  id="newPassword"
+                  id="new-password"
                   type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Enter new password"
+                  placeholder="Minimum 6 characters"
+                  disabled={loading}
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="confirmPassword">Confirm Password</Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="confirm-password">Confirm New Password</Label>
                 <Input
-                  id="confirmPassword"
+                  id="confirm-password"
                   type="password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Confirm new password"
+                  disabled={loading}
                 />
               </div>
-              <Button onClick={handleResetPassword} className="w-full">
-                <CheckCircle className="w-4 h-4 mr-2" />
+              <Button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                {loading ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <Key className="h-4 w-4 mr-2" />
+                )}
                 Reset Password
               </Button>
-            </>
+            </form>
           )}
 
-          <div className="text-center">
-            <Button variant="link" onClick={onBack} className="text-sm">
-              Back to Login
-            </Button>
-          </div>
+          {step === 3 && (
+            <div className="text-center space-y-4 py-2">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-[#16A36A]">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <p className="text-sm text-[#172B4D]">
+                You can now return to the portal and sign in with your new
+                password.
+              </p>
+              <Button
+                onClick={onBack}
+                className="w-full bg-[#12345B] hover:bg-[#0E2947] text-white"
+              >
+                Return to Home
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
-  )
+  );
 }

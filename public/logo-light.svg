@@ -1,0 +1,10 @@
+<svg width="240" height="48" viewBox="0 0 240 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="2" y="4" width="40" height="40" rx="10" fill="#12345B"/>
+  <path d="M19 13C19 12.4477 19.4477 12 20 12H24C24.5523 12 25 12.4477 25 13V21H33C33.5523 21 34 21.4477 34 22V26C34 26.5523 33.5523 27 33 27H25V35C25 35.5523 24.5523 36 24 36H20C19.4477 36 19 35.5523 19 35V27H11C10.4477 27 10 26.5523 10 26V22C10 21.4477 10.4477 21 11 21H19V13Z" fill="#2563EB"/>
+  <circle cx="22" cy="24" r="3" fill="#FFFFFF"/>
+  <circle cx="14.5" cy="16.5" r="2" fill="#93C5FD"/>
+  <circle cx="29.5" cy="16.5" r="2" fill="#93C5FD"/>
+  <circle cx="29.5" cy="31.5" r="2" fill="#93C5FD"/>
+  <text x="52" y="23" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="700" fill="#12345B" letter-spacing="-0.02em">FHIR Pathology</text>
+  <text x="52" y="36" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="10" font-weight="600" fill="#64748B" letter-spacing="0.08em">HL7 R4 CLINICAL SYSTEM</text>
+</svg>

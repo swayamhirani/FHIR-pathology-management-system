@@ -1,0 +1,42 @@
+# Web framework
+fastapi==0.115.12
+uvicorn[standard]==0.34.3
+gunicorn==23.0.0
+
+# Database
+sqlalchemy[asyncio]==2.0.41
+asyncpg==0.31.0
+aiomysql==0.2.0
+pymysql==1.1.1
+alembic==1.16.2
+geoalchemy2==0.17.1
+
+# FHIR
+fhir.resources==8.0.0
+
+# Auth & Security
+python-jose[cryptography]==3.4.0
+passlib[bcrypt]==1.7.4
+python-multipart==0.0.20
+
+# Validation & Serialization
+pydantic==2.11.4
+pydantic-settings==2.9.1
+email-validator==2.2.0
+
+# HTTP & Email
+httpx==0.28.1
+aiosmtplib==3.0.2
+jinja2==3.1.6
+
+# Caching
+redis==6.2.0
+
+# Testing
+pytest==8.4.1
+pytest-asyncio==1.0.0
+pytest-cov==6.2.1
+httpx==0.28.1
+
+# Utilities
+python-dotenv==1.1.0

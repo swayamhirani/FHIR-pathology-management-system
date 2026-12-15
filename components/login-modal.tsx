@@ -1,150 +1,240 @@
-"use client"
+"use client";
 
-import { useState } from "react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Card, CardContent } from "@/components/ui/card"
-import { toast } from "sonner"
+import React, { useState } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Loader2, Lock, AlertCircle, User, Stethoscope, FlaskConical } from "lucide-react";
+import { toast } from "sonner";
+import { loginUser } from "@/lib/api/auth";
+import type { AuthUser, PortalRole } from "@/lib/contexts/auth-context";
+import { BrandLogo } from "@/components/shared/brand-logo";
 
 interface LoginModalProps {
-  role: "patient" | "doctor" | "lab"
-  onClose: () => void
-  onLoginSuccess: (userData: any) => void
-  onForgotPassword?: () => void
+  role: PortalRole;
+  onClose: () => void;
+  onLoginSuccess: (userData: AuthUser & { role: string }, token: string) => void;
+  onForgotPassword?: () => void;
 }
 
-export function LoginModal({ role, onClose, onLoginSuccess, onForgotPassword }: LoginModalProps) {
-  const [username, setUsername] = useState("")
-  const [password, setPassword] = useState("")
-
-  const handleLogin = () => {
-    if (role === "patient") {
-      // Check registered patients
-      const patients = JSON.parse(localStorage.getItem("patients") || "[]")
-      const patient = patients.find((p: any) => p.username === username && p.password === password)
-
-      if (patient) {
-        onLoginSuccess(patient)
-        toast.success("Login successful!")
-        return
-      }
-    }
-
-    // Mock authentication for doctors and labs with proper ID mapping
-    const mockUsers = {
-      doctor: [
-        { username: "dr.johnson", password: "doc123", id: "doc-001", name: "Dr. Sarah Johnson" },
-        { username: "dr.chen", password: "doc123", id: "doc-002", name: "Dr. Michael Chen" },
-        { username: "dr.davis", password: "doc123", id: "doc-003", name: "Dr. Emily Davis" },
-        { username: "dr.wilson", password: "doc123", id: "doc-004", name: "Dr. Robert Wilson" },
-        { username: "dr.anderson", password: "doc123", id: "doc-005", name: "Dr. Lisa Anderson" },
-      ],
-      lab: [
-        { username: "citylab", password: "lab123", id: "lab-001", name: "City Diagnostics Center" },
-        { username: "healthlab", password: "lab123", id: "lab-002", name: "HealthLab Express" },
-        { username: "medtest", password: "lab123", id: "lab-003", name: "MedTest Laboratory" },
-      ],
-    }
-
-    if (role !== "patient") {
-      const user = mockUsers[role]?.find((u: any) => u.username === username && u.password === password)
-      if (user) {
-        onLoginSuccess({
-          ...user,
-          role,
-          fhirId: `${role}-${user.id}`,
-        })
-        toast.success("Login successful!")
-        return
-      }
-    }
-
-    toast.error("Invalid credentials")
+const ROLE_META: Record<
+  PortalRole,
+  {
+    title: string;
+    subtitle: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    sampleAccounts?: Array<{ label: string; username: string; password: string }>;
   }
+> = {
+  patient: {
+    title: "Patient Portal Sign In",
+    subtitle: "Access your appointments, lab orders, and diagnostic reports.",
+    Icon: User,
+  },
+  doctor: {
+    title: "Clinician Sign In",
+    subtitle: "Sign in to review patient records, appointments, and test orders.",
+    Icon: Stethoscope,
+    sampleAccounts: [
+      { label: "Dr. Sarah Johnson", username: "dr.johnson", password: "doc123" },
+      { label: "Dr. Michael Chen", username: "dr.chen", password: "doc123" },
+    ],
+  },
+  lab: {
+    title: "Laboratory LIMS Sign In",
+    subtitle: "Access incoming service requests, specimens, and report publishing.",
+    Icon: FlaskConical,
+    sampleAccounts: [
+      { label: "City Diagnostics Center", username: "citylab", password: "lab123" },
+      { label: "HealthLab Express", username: "healthlab", password: "lab123" },
+    ],
+  },
+};
 
-  const demoCredentials = {
-    patient: { username: "Register first to get credentials", password: "" },
-    doctor: [
-      { username: "dr.johnson", password: "doc123", name: "Dr. Sarah Johnson" },
-      { username: "dr.chen", password: "doc123", name: "Dr. Michael Chen" },
-      { username: "dr.davis", password: "doc123", name: "Dr. Emily Davis" },
-      { username: "dr.wilson", password: "doc123", name: "Dr. Robert Wilson" },
-      { username: "dr.anderson", password: "doc123", name: "Dr. Lisa Anderson" },
-    ],
-    lab: [
-      { username: "citylab", password: "lab123", name: "City Diagnostics Center" },
-      { username: "healthlab", password: "lab123", name: "HealthLab Express" },
-      { username: "medtest", password: "lab123", name: "MedTest Laboratory" },
-    ],
-  }
+export function LoginModal({
+  role,
+  onClose,
+  onLoginSuccess,
+  onForgotPassword,
+}: LoginModalProps) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const meta = ROLE_META[role];
+  const RoleIcon = meta.Icon;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!username.trim() || !password) {
+      setError("Please enter both username (or email) and password.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const backendRole = role === "lab" ? "lab_tech" : role;
+      const res = await loginUser({
+        username: username.trim(),
+        password,
+        role: backendRole,
+      });
+      toast.success(`Welcome back, ${res.user.name}`);
+      onLoginSuccess(res.user, res.access_token);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Authentication failed.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <Dialog open={true} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="capitalize">{role} Login</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          <Card className="bg-blue-50 border-blue-200">
-            <CardContent className="pt-4">
-              <p className="text-sm text-blue-800 mb-2">Available {role} credentials:</p>
-              {role === "patient" ? (
-                <p className="text-xs text-blue-700">Register first to get your credentials</p>
-              ) : (
-                <div className="space-y-2 max-h-32 overflow-y-auto">
-                  {demoCredentials[role].map((cred: any, index: number) => (
-                    <div key={index} className="text-xs text-blue-700 bg-white p-2 rounded">
-                      <p>
-                        <strong>{cred.name}</strong>
-                      </p>
-                      <p>Username: {cred.username}</p>
-                      <p>Password: {cred.password}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+      <DialogContent className="sm:max-w-md border-[#E5EAF1] bg-white p-0 overflow-hidden">
+        <div className="bg-[#F8FAFC] border-b border-[#E5EAF1] px-6 py-4 flex items-center justify-between">
+          <BrandLogo variant="light" size="sm" showSubtitle={false} />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-[#2563EB]">
+            <RoleIcon className="h-4 w-4" />
+          </div>
+        </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="username">Username</Label>
-            <Input
-              id="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Enter your username"
-            />
+        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          <DialogHeader className="text-left space-y-1">
+            <DialogTitle className="text-xl font-semibold text-[#12345B]">
+              {meta.title}
+            </DialogTitle>
+            <DialogDescription className="text-sm text-[#64748B]">
+              {meta.subtitle}
+            </DialogDescription>
+          </DialogHeader>
+
+          {error && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-[#DC4C4C]">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {meta.sampleAccounts && (
+            <div className="rounded-lg border border-[#E5EAF1] bg-[#F5F8FC] p-3 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Seeded Demo Accounts (Quick Fill)
+              </p>
+              <div className="grid grid-cols-1 gap-1.5">
+                {meta.sampleAccounts.map((acc) => (
+                  <button
+                    key={acc.username}
+                    type="button"
+                    onClick={() => {
+                      setUsername(acc.username);
+                      setPassword(acc.password);
+                      setError(null);
+                    }}
+                    className="flex items-center justify-between rounded-md border border-[#E5EAF1] bg-white px-2.5 py-1.5 text-left text-xs hover:border-[#2563EB] transition-colors"
+                  >
+                    <span className="font-medium text-[#172B4D]">
+                      {acc.label}
+                    </span>
+                    <span className="font-mono text-[#64748B]">
+                      {acc.username}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="login-username" className="text-sm font-medium text-[#172B4D]">
+                Username or Email
+              </Label>
+              <Input
+                id="login-username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder={
+                  role === "patient"
+                    ? "Enter your username or email"
+                    : "Enter staff username"
+                }
+                autoComplete="username"
+                disabled={loading}
+                className="h-10 border-[#D8E1EC]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="login-password" className="text-sm font-medium text-[#172B4D]">
+                  Password
+                </Label>
+                {onForgotPassword && (
+                  <button
+                    type="button"
+                    onClick={onForgotPassword}
+                    className="text-xs font-medium text-[#2563EB] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <Input
+                id="login-password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                autoComplete="current-password"
+                disabled={loading}
+                className="h-10 border-[#D8E1EC]"
+              />
+            </div>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="password">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-            />
-          </div>
-          <div className="flex gap-2">
-            <Button onClick={handleLogin} className="flex-1">
-              Login
+
+          <div className="flex items-center gap-2.5 pt-1">
+            <Button
+              type="submit"
+              disabled={loading}
+              className="flex-1 h-10 bg-[#12345B] hover:bg-[#0E2947] text-white"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                <>
+                  <Lock className="h-4 w-4 mr-2" />
+                  Sign In
+                </>
+              )}
             </Button>
-            <Button variant="outline" onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onClose}
+              disabled={loading}
+              className="h-10 border-[#E5EAF1]"
+            >
               Cancel
             </Button>
           </div>
-
-          {onForgotPassword && (
-            <div className="text-center">
-              <Button variant="link" onClick={onForgotPassword} className="text-sm text-blue-600">
-                Forgot your password?
-              </Button>
-            </div>
-          )}
-        </div>
+        </form>
       </DialogContent>
     </Dialog>
-  )
+  );
 }
